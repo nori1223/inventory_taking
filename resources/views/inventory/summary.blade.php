@@ -1,0 +1,6 @@
+<dl class="summary" aria-label="登録状況">
+    <div><dt>保存済み</dt><dd data-count="saved">{{ $state['saved'] }}</dd></div>
+    <div><dt>認識待ち・処理中</dt><dd data-count="pending">{{ $state['pending'] }}</dd></div>
+    <div class="attention"><dt>要確認</dt><dd data-count="review">{{ $state['review'] }}</dd></div>
+    <div class="success"><dt>登録済み</dt><dd data-count="registered">{{ $state['registered'] }}</dd></div>
+</dl>

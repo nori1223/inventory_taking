@@ -1,0 +1,487 @@
+const byId = id => document.getElementById(id);
+const token = document.querySelector('meta[name="csrf-token"]').content;
+
+function message(element, text) {
+    element.textContent = text;
+    element.hidden = !text;
+}
+
+function renderCounts(section, counts) {
+    for (const counter of section.querySelectorAll('[data-count]')) {
+        counter.textContent = counts[counter.dataset.count];
+    }
+}
+
+async function request(url, method = 'GET', body = undefined) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    try {
+        const response = await fetch(url, {
+            method,
+            body,
+            signal: controller.signal,
+            headers: { Accept: 'application/json', 'X-CSRF-TOKEN': token },
+        });
+        if (response.ok) return response.status === 204 ? null : await response.json();
+        const detail = await response.json().catch(() => ({}));
+        if (response.status === 401 || response.status === 419) {
+            throw new Error('画面の有効期限が切れました。ページを再読み込みしてください。');
+        }
+        if (response.status === 413) throw new Error('写真のサイズが大きすぎます。');
+        if (response.status === 422 || response.status === 409) {
+            throw new Error(Object.values(detail.errors ?? {}).flat()[0] ?? detail.message ?? '操作を完了できませんでした。');
+        }
+        throw new Error('処理を完了できませんでした。もう一度お試しください。');
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function setupCapture(capture) {
+    const video = byId('camera');
+    const start = byId('camera-start');
+    const native = byId('native-control');
+    const shutter = byId('shutter');
+    const stop = byId('camera-stop');
+    const files = byId('select-files');
+    const captureFeedback = byId('capture-feedback');
+    const canStream = Boolean(navigator.mediaDevices?.getUserMedia);
+    const savedCounter = capture.querySelector('[data-count="saved"]');
+    const uploads = new Map();
+    let stream;
+    let opening = false;
+    let encoding = false;
+    let uploading = false;
+    let uploadRevision = 0;
+    let refreshingSummary = false;
+    let captureFeedbackTimer;
+
+    function captureControls() {
+        start.disabled = opening;
+        shutter.disabled = encoding || !video.videoWidth;
+        message(byId('capture-status'), uploads.size ? `未保存 ${uploads.size} 件` : '');
+    }
+
+    async function refreshSummary() {
+        if (refreshingSummary) return;
+        refreshingSummary = true;
+        const revision = uploadRevision;
+        try {
+            const counts = await request(capture.dataset.summary);
+            if (revision === uploadRevision) renderCounts(capture, counts);
+        } catch {
+            // Keep the latest counts until the next refresh.
+        } finally {
+            refreshingSummary = false;
+        }
+    }
+
+    function useCameraButtons(continuous) {
+        start.hidden = !continuous || !!stream;
+        native.hidden = continuous;
+        shutter.hidden = stop.hidden = byId('viewfinder').hidden = !stream;
+        captureControls();
+    }
+
+    function closeCamera() {
+        clearTimeout(captureFeedbackTimer);
+        captureFeedback.textContent = '';
+        stream?.getTracks().forEach(track => track.stop());
+        stream = undefined;
+        video.srcObject = null;
+        useCameraButtons(canStream);
+    }
+
+    start.addEventListener('click', async () => {
+        opening = true;
+        captureControls();
+        message(byId('capture-error'), '');
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({
+                audio: false,
+                video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } },
+            });
+            video.srcObject = stream;
+            useCameraButtons(true);
+            await video.play();
+        } catch {
+            closeCamera();
+            useCameraButtons(false);
+            message(byId('capture-error'), '連続撮影を開始できませんでした。「写真を撮る」か「画像を選ぶ」をお試しください。');
+        } finally {
+            opening = false;
+            captureControls();
+        }
+    });
+    stop.addEventListener('click', closeCamera);
+    video.addEventListener('loadedmetadata', captureControls);
+    window.addEventListener('pagehide', closeCamera);
+    window.addEventListener('beforeunload', event => {
+        if (uploads.size || encoding) event.preventDefault();
+    });
+    byId('back-to-results').addEventListener('click', event => {
+        if (uploads.size || encoding) {
+            event.preventDefault();
+            window.alert('未保存の写真があります。保存が完了してから認識結果に戻ってください。');
+        }
+    });
+
+    function captureId() {
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        bytes[6] = (bytes[6] & 15) | 64;
+        bytes[8] = (bytes[8] & 63) | 128;
+        const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+        return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+    }
+
+    function enqueue(file, name) {
+        uploads.set(captureId(), { file, name, status: 'waiting' });
+        captureControls();
+        void sendUploads();
+    }
+
+    shutter.addEventListener('click', () => {
+        if (!video.videoWidth || encoding) return;
+        const activeStream = stream;
+        encoding = true;
+        captureControls();
+        message(byId('capture-error'), '');
+        const canvas = document.createElement('canvas');
+        const ratio = Math.min(1, 2000 / Math.max(video.videoWidth, video.videoHeight));
+        canvas.width = Math.round(video.videoWidth * ratio);
+        canvas.height = Math.round(video.videoHeight * ratio);
+        canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(photo => {
+            encoding = false;
+            if (photo) {
+                if (stream && stream === activeStream) {
+                    clearTimeout(captureFeedbackTimer);
+                    captureFeedback.textContent = '✓ 撮影しました';
+                    captureFeedbackTimer = setTimeout(() => { captureFeedback.textContent = ''; }, 1000);
+                }
+                enqueue(photo, '撮影写真');
+            } else {
+                message(byId('capture-error'), '写真を撮影できませんでした。撮り直してください。');
+            }
+            captureControls();
+        }, 'image/jpeg', 0.92);
+    });
+
+    for (const [button, input] of [[native, byId('native-camera')], [files, byId('files')]]) {
+        button.addEventListener('click', () => input.click());
+        input.addEventListener('change', () => {
+            message(byId('capture-error'), '');
+            for (const file of input.files) {
+                enqueue(file, file.name);
+            }
+            input.value = '';
+        });
+        button.disabled = false;
+    }
+
+    function renderUploadErrors() {
+        const list = byId('uploads');
+        list.replaceChildren();
+        for (const [id, item] of uploads) {
+            if (item.status !== 'failed') continue;
+            const row = document.createElement('li');
+            const text = document.createElement('span');
+            text.className = 'error';
+            text.textContent = `${item.name} — ${item.error}`;
+            const retry = document.createElement('button');
+            retry.textContent = '再送';
+            retry.addEventListener('click', () => {
+                item.status = 'waiting';
+                renderUploadErrors();
+                void sendUploads();
+            });
+            const remove = document.createElement('button');
+            remove.textContent = '取り消す';
+            remove.addEventListener('click', () => {
+                uploads.delete(id);
+                renderUploadErrors();
+                captureControls();
+            });
+            row.append(text, retry, remove);
+            list.append(row);
+        }
+        list.hidden = !list.childElementCount;
+    }
+
+    async function sendUploads() {
+        if (uploading) return;
+        uploading = true;
+        for (const [id, item] of uploads) {
+            if (item.status !== 'waiting') continue;
+            item.status = 'sending';
+            const body = new FormData();
+            body.append('capture_id', id);
+            body.append('image', item.file, item.file instanceof File ? item.file.name : 'capture.jpg');
+            try {
+                const receipt = await request(capture.dataset.upload, 'POST', body);
+                uploads.delete(id);
+                uploadRevision++;
+                savedCounter.textContent = receipt.saved;
+            } catch (error) {
+                item.status = 'failed';
+                item.error = error.name === 'AbortError' ? '送信が時間切れになりました。' : error.message;
+            }
+            renderUploadErrors();
+            captureControls();
+        }
+        uploading = false;
+        void refreshSummary();
+    }
+
+    byId('camera-note').hidden = canStream;
+    useCameraButtons(canStream);
+    window.addEventListener('pageshow', event => { if (event.persisted) void refreshSummary(); });
+    setInterval(() => { if (!document.hidden) void refreshSummary(); }, 2500);
+}
+
+function setupResults(batch) {
+    const exportActions = document.querySelector('[data-export]');
+    const list = byId('results');
+    const preview = byId('photo-preview');
+    const toolbar = byId('results-toolbar');
+    const filter = byId('result-filter');
+    const bulkButton = byId('bulk-register');
+    const bulkStatus = byId('bulk-status');
+    const empty = byId('empty');
+    const more = byId('more');
+    const rows = new Map();
+    const yen = new Intl.NumberFormat('ja-JP', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+    const pageSize = 25;
+    let visibleCount = pageSize;
+    let displayedRows = [];
+    let state;
+    let stateRequest;
+    let bulkRunning = false;
+    let pendingChanges = 0;
+
+    function updateBulkControls() {
+        const count = displayedRows.length;
+        bulkButton.hidden = filter.value !== 'review' || !count;
+        bulkButton.disabled = !count || bulkRunning || pendingChanges > 0;
+        bulkButton.textContent = `表示中の${count}件をまとめて登録`;
+        filter.disabled = bulkRunning;
+        more.disabled = bulkRunning;
+    }
+
+    function lockRow(entry, locked) {
+        entry.serial.readOnly = locked;
+        for (const button of entry.form.querySelectorAll('button')) button.disabled = locked;
+    }
+
+    async function mutate(entry, url, method, body) {
+        entry.serial.removeAttribute('aria-invalid');
+        message(entry.error, '');
+        try {
+            await request(url, method, body);
+            return true;
+        } catch (failure) {
+            if (method === 'PATCH') entry.serial.setAttribute('aria-invalid', 'true');
+            message(entry.error, failure.name === 'AbortError' ? '処理が時間切れになりました。' : failure.message);
+            return false;
+        }
+    }
+
+    function register(entry, value = entry.serial.value, reviewOnly = entry.photo.status === 'review') {
+        const serial = value.trim();
+        if (!serial) {
+            entry.serial.setAttribute('aria-invalid', 'true');
+            message(entry.error, 'シリアル番号を入力してください。');
+            return false;
+        }
+        const body = new URLSearchParams({ serial });
+        if (reviewOnly) body.set('review_only', '1');
+        return mutate(entry, entry.photo.register, 'PATCH', body);
+    }
+
+    async function refreshAfterChange() {
+        if (stateRequest) await stateRequest;
+        await refresh();
+    }
+
+    async function changeRow(entry, change) {
+        if (bulkRunning || entry.saving) return;
+        entry.saving = true;
+        pendingChanges++;
+        lockRow(entry, true);
+        updateBulkControls();
+        try {
+            if (await change()) await refreshAfterChange();
+        } finally {
+            entry.saving = false;
+            pendingChanges--;
+            lockRow(entry, false);
+            updateBulkControls();
+        }
+    }
+
+    function createRow(photo) {
+        const row = byId('result-template').content.firstElementChild.cloneNode(true);
+        const form = row.querySelector('form');
+        const error = row.querySelector('.row-error');
+        const serial = form.elements.serial;
+        const entry = { row, form, serial, error, saving: false };
+        error.id = `photo-error-${photo.id}`;
+        serial.setAttribute('aria-describedby', error.id);
+        const photoLink = row.querySelector('.photo-link');
+        photoLink.href = photo.image;
+        row.querySelector('img').src = photo.image;
+        photoLink.addEventListener('click', event => {
+            if (!preview.showModal || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            preview.querySelector('img').src = photoLink.href;
+            preview.querySelector('a').href = photoLink.href;
+            preview.showModal();
+        });
+
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            void changeRow(entry, () => register(entry));
+        });
+        row.querySelector('[data-action="retry"]').addEventListener('click', () => {
+            void changeRow(entry, () => mutate(entry, entry.photo.retry, 'POST'));
+        });
+        row.querySelector('[data-action="remove"]').addEventListener('click', () => {
+            if (window.confirm('この写真を削除しますか？')) {
+                void changeRow(entry, () => mutate(entry, entry.photo.remove, 'DELETE'));
+            }
+        });
+
+        lockRow(entry, bulkRunning);
+        return entry;
+    }
+
+    function updateRow(entry, photo) {
+        const { row, serial } = entry;
+        const statusChanged = entry.photo?.status !== photo.status;
+        const registered = photo.status === 'registered';
+        const nextSerial = photo.serial ?? photo.candidate ?? '';
+        if (statusChanged || serial.value === serial.defaultValue) serial.value = nextSerial;
+        serial.defaultValue = nextSerial;
+        entry.photo = photo;
+
+        const tag = row.querySelector('.tag');
+        tag.textContent = registered ? '登録済み' : '要確認';
+        tag.classList.toggle('registered', registered);
+        row.querySelector('small').textContent = photo.recognition_ms === null ? '' : `${(photo.recognition_ms / 1000).toFixed(1)} 秒`;
+        const cost = row.querySelector('.recognition-cost');
+        if (cost) {
+            cost.textContent = photo.recognition_cost_jpy == null
+                ? '認識料金 未計測'
+                : `認識料金 ${yen.format(photo.recognition_cost_jpy)} 円`;
+        }
+        row.querySelector('.reason').textContent = photo.reason ?? '';
+        const submit = row.querySelector('[type="submit"]');
+        submit.textContent = registered ? '変更を保存' : '登録';
+        submit.classList.toggle('primary', !registered);
+        row.querySelector('[data-action="retry"]').hidden = registered;
+    }
+
+    function hasUnfinishedEdit(entry) {
+        return entry && (entry.saving || !entry.error.hidden || entry.serial.value !== entry.serial.defaultValue);
+    }
+
+    function renderState() {
+        renderCounts(batch, state);
+        const matching = state.photos.filter(photo => filter.value === 'all' || photo.status === filter.value);
+        const photos = matching.filter((photo, index) => index < visibleCount || hasUnfinishedEdit(rows.get(photo.id)));
+        empty.hidden = photos.length > 0;
+        empty.textContent = {
+            all: '認識が終わった写真がここに表示されます。',
+            review: '要確認の結果はありません。',
+            registered: '登録済みの結果はありません。',
+        }[filter.value];
+        more.hidden = photos.length >= matching.length;
+        toolbar.hidden = false;
+        const visible = new Set(photos.map(photo => photo.id));
+        const available = new Set(state.photos.map(photo => photo.id));
+        const focused = list.contains(document.activeElement) ? document.activeElement : null;
+        for (const [id, entry] of rows) {
+            if (!visible.has(id)) {
+                entry.row.remove();
+                if (!available.has(id) || !hasUnfinishedEdit(entry)) rows.delete(id);
+            }
+        }
+        displayedRows = photos.map((photo, index) => {
+            const key = JSON.stringify(photo);
+            let entry = rows.get(photo.id);
+            if (!entry) {
+                entry = createRow(photo);
+                rows.set(photo.id, entry);
+            }
+            if (entry.key !== key) {
+                updateRow(entry, photo);
+                entry.key = key;
+            }
+            const current = list.children[index];
+            if (current !== entry.row) list.insertBefore(entry.row, current ?? null);
+            return entry;
+        });
+        if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
+        exportActions.hidden = !state.can_export;
+        updateBulkControls();
+    }
+
+    function refresh() {
+        if (stateRequest) return stateRequest;
+        stateRequest = request(batch.dataset.state)
+            .then(data => { state = data; renderState(); message(byId('result-error'), ''); })
+            .catch(() => message(byId('result-error'), '認識結果を更新できませんでした。接続を確認してください。'))
+            .finally(() => { stateRequest = undefined; });
+        return stateRequest;
+    }
+
+    bulkButton.addEventListener('click', async () => {
+        if (filter.value !== 'review' || bulkRunning || pendingChanges || !displayedRows.length) return;
+        const targets = displayedRows.map(entry => ({ entry, serial: entry.serial.value }));
+
+        bulkRunning = true;
+        bulkStatus.textContent = '登録中です。';
+        for (const entry of rows.values()) lockRow(entry, true);
+        updateBulkControls();
+
+        let registered = 0;
+        try {
+            // Submit in display order so duplicate numbers get a consistent result.
+            for (const { entry, serial } of targets) {
+                if (await register(entry, serial, true)) registered++;
+            }
+            const failed = targets.length - registered;
+            bulkStatus.textContent = failed
+                ? `${registered}件登録しました。${failed}件は各行のメッセージを確認してください。`
+                : `${registered}件登録しました。`;
+            await refreshAfterChange();
+        } finally {
+            bulkRunning = false;
+            for (const entry of rows.values()) lockRow(entry, false);
+            updateBulkControls();
+        }
+    });
+    filter.addEventListener('change', () => {
+        visibleCount = pageSize;
+        bulkStatus.textContent = '';
+        renderState();
+    });
+    more.addEventListener('click', () => {
+        visibleCount += pageSize;
+        renderState();
+    });
+    window.addEventListener('pageshow', event => { if (event.persisted && !bulkRunning && !pendingChanges) void refresh(); });
+    void refresh();
+    setInterval(() => { if (!document.hidden && !bulkRunning && !pendingChanges) void refresh(); }, 2500);
+}
+
+const capture = byId('capture');
+const batch = byId('batch');
+const deleteBatch = byId('delete-batch');
+const deleteBatchDialog = byId('delete-batch-dialog');
+if (deleteBatch && typeof deleteBatchDialog?.showModal === 'function') {
+    deleteBatch.addEventListener('click', () => deleteBatchDialog.showModal());
+    deleteBatch.hidden = false;
+}
+if (capture) setupCapture(capture);
+if (batch) setupResults(batch);

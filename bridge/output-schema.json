@@ -1,0 +1,9 @@
+{
+    "type": "object",
+    "properties": {
+        "serial": { "type": ["string", "null"] },
+        "status": { "type": "string", "enum": ["clear", "uncertain", "unreadable"] }
+    },
+    "required": ["serial", "status"],
+    "additionalProperties": false
+}
