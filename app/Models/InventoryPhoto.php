@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class InventoryPhoto extends Model
 {
@@ -14,6 +16,16 @@ class InventoryPhoto extends Model
     ];
 
     protected $casts = ['recognition_cost_jpy' => 'decimal:8'];
+
+    public function batch(): BelongsTo
+    {
+        return $this->belongsTo(InventoryBatch::class, 'inventory_batch_id');
+    }
+
+    public function receivedUnit(): HasOne
+    {
+        return $this->hasOne(InventoryUnit::class, 'inbound_photo_id');
+    }
 
     public function register(string $serial): bool
     {

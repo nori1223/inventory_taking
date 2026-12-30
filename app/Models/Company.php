@@ -18,4 +18,14 @@ class Company extends Model
     {
         return $this->hasMany(InventoryBatch::class);
     }
+
+    public function units(): HasMany
+    {
+        return $this->hasMany(InventoryUnit::class);
+    }
+
+    public function activeStocktake(): ?InventoryBatch
+    {
+        return $this->inventoryBatches()->where('type', 'stocktake')->whereNull('completed_at')->first();
+    }
 }

@@ -7,12 +7,13 @@
         <div>
             <a class="back" id="back-to-results" href="{{ route('inventory.show', $batch) }}"><span class="chevron" aria-hidden="true"></span>認識結果に戻る</a>
             <h1>シリアル番号の撮影</h1>
-            <p class="muted">{{ $batch->name }} · {{ $batch->recognitionLabel() }}</p>
+            <p class="muted">{{ $batch->label() }} · {{ $batch->name }} · {{ $batch->recognitionLabel() }}</p>
         </div>
     </div>
 
     <div class="batch-stack" id="capture" data-upload="{{ route('inventory.upload', $batch) }}" data-summary="{{ route('inventory.summary', $batch) }}">
         @include('inventory.summary')
+        <p class="muted" id="latest-result" aria-live="polite"></p>
 
         <section class="panel work-panel">
             <div class="viewfinder" id="viewfinder" hidden>

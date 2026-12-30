@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>@yield('title', '入荷一覧') | 棚卸し</title>
+    <title>@yield('title', '棚卸し一覧') | 棚卸し</title>
     <link rel="icon" href="{{ asset('favicon.ico') }}?v={{ filemtime(public_path('favicon.ico')) }}" sizes="16x16 32x32 48x48">
     <link rel="stylesheet" href="{{ asset('inventory.css') }}?v={{ filemtime(public_path('inventory.css')) }}">
 </head>
@@ -25,7 +25,24 @@
                 </div>
             @endauth
         </div>
+        @auth
+            @php
+                $current = isset($batch) ? $batch->listRoute() : request()->route()->getName();
+                if ($current === 'inventory.unit') {
+                    $current = 'inventory.ledger';
+                }
+            @endphp
+            <nav class="wrap main-nav" aria-label="メインメニュー">
+                @foreach (['index' => '棚卸し', 'ledger' => '在庫台帳', 'inbound' => '入荷', 'outbound' => '出庫'] as $key => $text)
+                    <a href="{{ route('inventory.'.$key) }}" @if($current === 'inventory.'.$key) aria-current="page" @endif>{{ $text }}</a>
+                @endforeach
+            </nav>
+        @endauth
     </header>
-    <main class="wrap">@yield('content')</main>
+    <main class="wrap">
+        @if (session('success'))<p class="status-success flash" role="status">{{ session('success') }}</p>@endif
+        @if ($errors->any())<p class="error flash" role="alert">{{ $errors->first() }}</p>@endif
+        @yield('content')
+    </main>
 </body>
 </html>

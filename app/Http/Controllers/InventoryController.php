@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Jobs\RecognizeInventoryPhoto;
 use App\Models\InventoryBatch;
 use App\Models\InventoryPhoto;
+use App\Services\StockLedger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Bus;
@@ -13,33 +14,76 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
-use PhpOffice\PhpSpreadsheet\Cell\DataType;
-use PhpOffice\PhpSpreadsheet\Spreadsheet;
-use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Throwable;
 
 class InventoryController extends Controller
 {
-    public function index(Request $request)
+    public function index(Request $request, string $type)
     {
-        $batches = $request->user()->company->inventoryBatches()
+        $company = $request->user()->company;
+        $query = $company->inventoryBatches()->where('type', $type)
             ->withCount(['photos as registered_count' => fn ($query) => $query->where('status', 'registered')])
-            ->latest('id')->paginate(15);
+            ->latest('id');
+        if ($type === 'stocktake') {
+            $query->withCount(['targets', 'targets as matched_count' => fn ($targets) => $targets
+                ->whereExists(fn ($photos) => $photos->from('inventory_photos')
+                    ->whereColumn('inventory_photos.inventory_batch_id', 'inventory_batches.id')
+                    ->whereColumn('inventory_photos.serial_key', 'inventory_units.serial_key')
+                    ->where('inventory_photos.status', 'registered'))]);
+        }
 
         return view('inventory.index', [
-            'batches' => $batches,
+            'type' => $type,
+            'label' => InventoryBatch::TYPES[$type],
+            'active' => (clone $query)->whereNull('completed_at')->get(),
+            'history' => $query->whereNotNull('completed_at')->paginate(15),
+            'stocktake' => $company->activeStocktake(),
+            'stockCount' => $company->units()->whereNotNull('active_key')->count(),
             'deleteNotice' => $request->session()->pull('inventory.batch_delete'),
         ]);
     }
 
-    public function create(Request $request)
+    public function create(Request $request, StockLedger $ledger)
     {
-        $batch = $request->user()->company->inventoryBatches()->create($request->validate([
+        $input = $request->validate([
+            'type' => ['sometimes', 'required', Rule::in(array_keys(InventoryBatch::TYPES))],
             'name' => ['required', 'string', 'max:100'],
             'recognition_method' => ['sometimes', 'required', 'string', Rule::in(array_keys(InventoryBatch::RECOGNITION_METHODS))],
-        ]));
+        ]);
+        $input['type'] ??= 'inbound';
+        $batch = $ledger->start($request->user(), $input);
 
         return redirect()->route('inventory.show', $batch);
+    }
+
+    public function complete(Request $request, InventoryBatch $batch, StockLedger $ledger)
+    {
+        $input = $request->validate(['revision' => ['sometimes', 'required', 'string', 'size:64']]);
+        $ledger->complete($request->user(), $batch, $input['revision'] ?? null);
+
+        return redirect()->route('inventory.show', $batch)->with('success', $batch->label().'を完了しました。');
+    }
+
+    public function differences(Request $request, InventoryBatch $batch)
+    {
+        abort_unless($batch->type === 'stocktake', 404);
+        $difference = $request->query('view', 'missing');
+        abort_unless(in_array($difference, ['missing', 'extra'], true), 404);
+        $query = $difference === 'missing' ? $batch->missing() : $batch->extra()->with('receivedUnit');
+
+        return view('inventory.differences', [
+            'batch' => $batch,
+            'difference' => $difference,
+            'records' => $query->orderBy('serial')->paginate(30)->withQueryString(),
+        ]);
+    }
+
+    public function adjust(Request $request, InventoryBatch $batch, StockLedger $ledger)
+    {
+        $input = $request->validate(['difference' => ['required', 'in:missing,extra'], 'id' => ['required', 'integer']]);
+        $ledger->adjust($request->user(), $batch, $input['difference'], $input['id']);
+
+        return back()->with('success', '在庫台帳を修正しました。');
     }
 
     public function show(Request $request, InventoryBatch $batch)
@@ -55,6 +99,7 @@ class InventoryController extends Controller
     {
         $paths = DB::transaction(function () use ($batch) {
             $batch = InventoryBatch::lockForUpdate()->findOrFail($batch->id);
+            $batch->assertOpen();
             $paths = $batch->photos()->pluck('path')->all();
             $batch->delete();
 
@@ -63,16 +108,19 @@ class InventoryController extends Controller
 
         $cleanupFailed = ! Storage::disk('local')->delete($paths);
         if ($cleanupFailed) {
-            Log::warning('入荷情報の削除後、写真ファイルの削除に失敗しました。', ['batch_id' => $batch->id, 'paths' => $paths]);
+            Log::warning('作業の削除後、写真ファイルの削除に失敗しました。', ['batch_id' => $batch->id, 'paths' => $paths]);
         }
 
         $request->session()->put('inventory.batch_delete', ['cleanup_failed' => $cleanupFailed]);
 
-        return redirect()->route('inventory.index');
+        return redirect()->route($batch->listRoute());
     }
 
     public function capture(InventoryBatch $batch)
     {
+        if ($batch->completed_at) {
+            return redirect()->route('inventory.show', $batch);
+        }
         return view('inventory.capture', ['batch' => $batch, 'state' => $this->batchSummary($batch)]);
     }
 
@@ -103,6 +151,7 @@ class InventoryController extends Controller
                 if ($existing) {
                     return ['photo_id' => $existing->id, 'saved' => $saved];
                 }
+                $batch->assertOpen();
 
                 $image = $request->file('image');
                 $filename = $captureId.'.'.$image->extension();
@@ -140,6 +189,7 @@ class InventoryController extends Controller
         $reviewOnly = $input['review_only'] ?? false;
         DB::transaction(function () use ($batch, $photo, $serial, $reviewOnly) {
             $batch = InventoryBatch::lockForUpdate()->findOrFail($batch->id);
+            $batch->assertOpen();
             $photo = $batch->photos()->findOrFail($photo->id);
             abort_if($photo->status === 'pending', 409, '認識処理が終わるまでお待ちください。');
 
@@ -149,10 +199,10 @@ class InventoryController extends Controller
                 return;
             }
 
-            if (! $photo->register($serial)) {
-                throw ValidationException::withMessages(['serial' => 'この入荷分に同じ番号が登録されています。']);
+            if ($error = $batch->serialError($serial, $photo->id)) {
+                throw ValidationException::withMessages(['serial' => $error]);
             }
-
+            $photo->register($serial);
             $photo->save();
         });
 
@@ -163,6 +213,7 @@ class InventoryController extends Controller
     {
         DB::transaction(function () use ($batch, $photo) {
             $batch = InventoryBatch::lockForUpdate()->findOrFail($batch->id);
+            $batch->assertOpen();
             $photo = $batch->photos()->findOrFail($photo->id);
             abort_unless($photo->status === 'review', 409, '現在の状態では再認識できません。');
             $photo->update([
@@ -183,6 +234,7 @@ class InventoryController extends Controller
     {
         $path = DB::transaction(function () use ($batch, $photo) {
             $batch = InventoryBatch::lockForUpdate()->findOrFail($batch->id);
+            $batch->assertOpen();
             $photo = $batch->photos()->findOrFail($photo->id);
             abort_if($photo->status === 'pending', 409, '認識処理が終わるまでお待ちください。');
             $photo->delete();
@@ -194,72 +246,21 @@ class InventoryController extends Controller
         return response()->noContent();
     }
 
-    public function csv(InventoryBatch $batch)
-    {
-        $records = $this->exportSerials($batch);
-
-        return response()->streamDownload(function () use ($records) {
-            $output = fopen('php://output', 'wb');
-            fwrite($output, "\xEF\xBB\xBF");
-            fputcsv($output, ['連番', 'シリアル番号'], escape: '', eol: "\r\n");
-            foreach ($records as $index => $serial) {
-                fputcsv($output, [$index + 1, $serial], escape: '', eol: "\r\n");
-            }
-            fclose($output);
-        }, 'inventory-'.$batch->id.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
-    }
-
-    public function excel(InventoryBatch $batch)
-    {
-        $records = $this->exportSerials($batch);
-
-        return response()->streamDownload(function () use ($records) {
-            $workbook = new Spreadsheet;
-            try {
-                $sheet = $workbook->getActiveSheet();
-                $sheet->setTitle('シリアル番号');
-                $sheet->fromArray(['連番', 'シリアル番号'], startCell: 'A1');
-                $sheet->getStyle('A1:B1')->getFont()->setBold(true);
-                $sheet->freezePane('A2');
-                $sheet->getColumnDimension('A')->setWidth(10);
-                $sheet->getColumnDimension('B')->setAutoSize(true);
-
-                foreach ($records as $index => $serial) {
-                    $row = $index + 2;
-                    $sheet->setCellValue('A'.$row, $index + 1);
-                    $sheet->setCellValueExplicit('B'.$row, $serial, DataType::TYPE_STRING);
-                }
-
-                (new Xlsx($workbook))->save('php://output');
-            } finally {
-                $workbook->disconnectWorksheets();
-            }
-        }, 'inventory-'.$batch->id.'.xlsx', [
-            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        ]);
-    }
-
-    private function exportSerials(InventoryBatch $batch): Collection
-    {
-        return DB::transaction(function () use ($batch) {
-            $batch = InventoryBatch::lockForUpdate()->findOrFail($batch->id);
-            $records = $batch->photos()->where('status', 'registered')->oldest('id')->pluck('serial');
-            abort_unless(
-                $records->isNotEmpty() && $records->count() === $batch->photos()->count(),
-                409,
-                '出力するには、写真を1枚以上保存し、すべてのシリアル番号を登録してください。',
-            );
-
-            return $records;
-        });
-    }
-
     private function batchSummary(InventoryBatch $batch): array
     {
         $counts = $batch->photos()->select('status')->selectRaw('COUNT(*) AS total')
             ->groupBy('status')->pluck('total', 'status');
 
-        return $this->summaryCounts($counts);
+        $latest = $batch->photos()->whereIn('status', ['registered', 'review'])->latest('updated_at')->latest('id')->first();
+
+        return [
+            ...$this->summaryCounts($counts),
+            'latest' => $latest ? [
+                'serial' => $latest->serial ?? $latest->candidate,
+                'status' => $latest->status,
+                'reason' => $latest->reason,
+            ] : null,
+        ];
     }
 
     private function summaryCounts(Collection $counts): array
@@ -276,17 +277,28 @@ class InventoryController extends Controller
     {
         $photos = $batch->photos()->latest('id')->get();
         $summary = $this->summaryCounts($photos->countBy('status'));
-        $registered = $summary['registered'];
+        $targets = $batch->type === 'stocktake' ? $batch->targets()->pluck('serial_key')->flip() : null;
+        $matched = $targets ? $photos->where('status', 'registered')->filter(fn ($photo) => $targets->has($photo->serial_key))->count() : 0;
+        $blocked = $batch->type === 'outbound' && $batch->company->activeStocktake();
 
         return [
             ...$summary,
-            'can_export' => $registered > 0 && $registered === $summary['saved'],
+            'completed' => (bool) $batch->completed_at,
+            'blocked' => (bool) $blocked,
+            'can_complete' => ! $batch->completed_at && ! $blocked && $summary['registered'] === $summary['saved']
+                && ($summary['registered'] > 0 || $targets !== null),
+            'revision' => $batch->revision($photos),
+            'targets' => $targets?->count(),
+            'matched' => $matched,
+            'missing' => $targets ? $targets->count() - $matched : 0,
+            'extra' => $targets ? $summary['registered'] - $matched : 0,
             'auto_register' => (bool) config('inventory.auto_register'),
             'photos' => $photos->where('status', 'review')->concat($photos->where('status', 'registered')->values())->map(
                 fn (InventoryPhoto $photo) => [
                     'id' => $photo->id,
                     'status' => $photo->status,
                     'serial' => $photo->serial,
+                    'match' => $targets && $photo->status === 'registered' ? ($targets->has($photo->serial_key) ? 'matched' : 'extra') : null,
                     'candidate' => $photo->candidate,
                     'reason' => $photo->reason === '試験運用中です。写真と認識候補を照合してください。' ? null : $photo->reason,
                     'recognition_ms' => $photo->recognition_ms,

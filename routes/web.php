@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\InventoryController;
+use App\Http\Controllers\LedgerController;
 use App\Http\Controllers\LoginController;
 use App\Http\Controllers\PasswordController;
 use Illuminate\Support\Facades\Route;
@@ -16,11 +17,23 @@ Route::middleware(['auth', 'auth.session', 'can:access-inventory', 'cache.header
     Route::patch('/password', [PasswordController::class, 'update'])->name('password.update')->middleware('throttle:10,1');
 });
 
+Route::controller(LedgerController::class)
+    ->middleware(['auth', 'auth.session', 'can:access-inventory', 'cache.headers:private;no_store'])
+    ->name('inventory.')->group(function () {
+        Route::get('/ledger', 'index')->name('ledger');
+        Route::get('/ledger/{unit}', 'show')->whereNumber('unit')->name('unit');
+    });
+
 Route::controller(InventoryController::class)
     ->middleware(['auth', 'auth.session', 'can:access-inventory', 'cache.headers:private;no_store'])
     ->name('inventory.')->scopeBindings()->group(function () {
-        Route::get('/', 'index')->name('index');
+        Route::get('/', 'index')->defaults('type', 'stocktake')->name('index');
+        Route::get('/inbound', 'index')->defaults('type', 'inbound')->name('inbound');
+        Route::get('/outbound', 'index')->defaults('type', 'outbound')->name('outbound');
         Route::post('/batches', 'create')->name('create');
+        Route::post('/batches/{batch}/complete', 'complete')->name('complete');
+        Route::get('/batches/{batch}/differences', 'differences')->name('differences');
+        Route::post('/batches/{batch}/adjust', 'adjust')->name('adjust');
         Route::get('/batches/{batch}', 'show')->name('show');
         Route::delete('/batches/{batch}', 'destroy')->name('destroy');
         Route::get('/batches/{batch}/capture', 'capture')->name('capture');
@@ -31,6 +44,4 @@ Route::controller(InventoryController::class)
         Route::patch('/batches/{batch}/photos/{photo}', 'register')->name('register');
         Route::post('/batches/{batch}/photos/{photo}/retry', 'retry')->name('retry');
         Route::delete('/batches/{batch}/photos/{photo}', 'remove')->name('remove');
-        Route::get('/batches/{batch}/csv', 'csv')->name('csv');
-        Route::get('/batches/{batch}/excel', 'excel')->name('excel');
     });

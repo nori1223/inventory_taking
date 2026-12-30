@@ -60,8 +60,8 @@ class RecognizeInventoryPhoto implements ShouldQueue
             ]);
 
             if ($valid && $result['status'] === 'clear') {
-                if ($batch->photos()->where('serial_key', hash('sha256', $serial))->exists()) {
-                    $photo->reason = 'この入荷分に同じ番号が登録されています。';
+                if ($error = $batch->serialError($serial, $photo->id)) {
+                    $photo->reason = $error;
                 } elseif (config('inventory.auto_register')) {
                     $photo->register($serial);
                 } else {

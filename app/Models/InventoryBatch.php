@@ -3,7 +3,10 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Collection;
 
 class InventoryBatch extends Model
 {
@@ -12,9 +15,82 @@ class InventoryBatch extends Model
         'llm' => 'LLM',
     ];
 
-    protected $attributes = ['recognition_method' => 'tesseract'];
+    public const TYPES = ['stocktake' => '棚卸し', 'inbound' => '入荷', 'outbound' => '出庫'];
 
-    protected $fillable = ['name', 'recognition_method'];
+    protected $attributes = ['recognition_method' => 'tesseract', 'type' => 'inbound'];
+
+    protected $fillable = ['name', 'recognition_method', 'type'];
+
+    protected $casts = ['completed_at' => 'datetime'];
+
+    public function company(): BelongsTo
+    {
+        return $this->belongsTo(Company::class);
+    }
+
+    public function operator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'completed_by');
+    }
+
+    public function targets(): BelongsToMany
+    {
+        return $this->belongsToMany(InventoryUnit::class, 'stocktake_targets');
+    }
+
+    public function missing(): BelongsToMany
+    {
+        return $this->targets()->whereNotIn('inventory_units.serial_key', $this->photos()
+            ->where('status', 'registered')->select('serial_key'));
+    }
+
+    public function extra(): HasMany
+    {
+        return $this->photos()->where('status', 'registered')
+            ->whereNotIn('serial_key', $this->targets()->select('inventory_units.serial_key'));
+    }
+
+    public function label(): string
+    {
+        return self::TYPES[$this->type];
+    }
+
+    public function listRoute(): string
+    {
+        return $this->type === 'stocktake' ? 'inventory.index' : 'inventory.'.$this->type;
+    }
+
+    public function assertOpen(): void
+    {
+        abort_if($this->completed_at, 409, 'この作業はすでに完了しています。');
+    }
+
+    public function revision(Collection $photos): string
+    {
+        return hash('sha256', $photos->sortBy('id')->values()->map(fn ($photo) => [$photo->id, $photo->serial])->toJson());
+    }
+
+    public function serialError(string $serial, ?int $photoId = null): ?string
+    {
+        $key = hash('sha256', $serial);
+        if ($this->photos()->where('serial_key', $key)->whereKeyNot($photoId)->exists()) {
+            return 'この'.$this->label().'で同じ番号が登録されています。';
+        }
+        if ($this->type === 'stocktake') {
+            return null;
+        }
+
+        $units = InventoryUnit::where('company_id', $this->company_id);
+        $active = (clone $units)->where('active_key', $key)->exists();
+        if ($this->type === 'inbound') {
+            return $active ? 'この番号はすでに在庫中です。' : null;
+        }
+        if ($active) {
+            return null;
+        }
+
+        return $units->where('serial_key', $key)->exists() ? 'この番号は出庫済みです。' : 'この番号は台帳にありません。';
+    }
 
     public function recognitionLabel(): string
     {

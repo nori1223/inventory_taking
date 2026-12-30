@@ -134,7 +134,7 @@ class CompanyLoginTest extends TestCase
         Storage::disk('local')->put($photo->path, 'other photo');
 
         $this->actingAs(User::factory()->for($company)->create());
-        $this->get(route('inventory.index'))->assertOk()
+        $this->get(route('inventory.inbound'))->assertOk()
             ->assertSee('自社の入荷')->assertDontSee('別会社の入荷');
         $this->get(route('inventory.image', [$batch, $ownPhoto]))->assertOk()
             ->assertHeader('Cache-Control', 'no-store, private');
@@ -144,10 +144,11 @@ class CompanyLoginTest extends TestCase
         ])->assertRedirect();
         $this->assertDatabaseHas('inventory_batches', ['name' => '新規入荷', 'company_id' => $company->id]);
 
-        foreach (['show', 'capture', 'state', 'summary', 'csv', 'excel'] as $action) {
+        foreach (['show', 'capture', 'state', 'summary'] as $action) {
             $this->get(route('inventory.'.$action, $otherBatch))->assertNotFound();
         }
         $this->postJson(route('inventory.upload', $otherBatch))->assertNotFound();
+        $this->postJson(route('inventory.complete', $otherBatch))->assertNotFound();
         $this->deleteJson(route('inventory.destroy', $otherBatch))->assertNotFound();
         $this->assertModelExists($otherBatch);
         Storage::disk('local')->assertExists($photo->path);

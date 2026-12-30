@@ -16,8 +16,6 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use PhpOffice\PhpSpreadsheet\Cell\DataType;
-use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -84,12 +82,12 @@ class InventoryTest extends TestCase
             ->assertSee('action="'.route('inventory.destroy', $batch).'"', false)
             ->assertSee('name="_method" value="DELETE"', false);
         $this->post(route('inventory.destroy', $batch), ['_method' => 'DELETE'])
-            ->assertRedirect(route('inventory.index'));
+            ->assertRedirect(route('inventory.inbound'));
         $this->getJson(route('inventory.state', $batch))->assertNotFound();
-        $this->get(route('inventory.index'))->assertOk()
+        $this->get(route('inventory.inbound'))->assertOk()
             ->assertSee('入荷情報を削除しました。')
             ->assertSee($otherBatch->name)->assertDontSee($batch->name);
-        $this->get(route('inventory.index'))->assertOk()->assertDontSee('入荷情報を削除しました。');
+        $this->get(route('inventory.inbound'))->assertOk()->assertDontSee('入荷情報を削除しました。');
         $this->get(route('inventory.show', $batch))->assertNotFound();
         $this->assertModelMissing($batch);
         $this->assertModelMissing($registered);
@@ -138,7 +136,7 @@ class InventoryTest extends TestCase
             }
         });
 
-        $this->get(route('inventory.index'))->assertOk()->assertSee('2026/12/02 09:10');
+        $this->get(route('inventory.inbound'))->assertOk()->assertSee('2026/12/02 09:10');
     }
 
     public function test_capture_shows_batch_counts_and_can_refresh_them_after_recognition(): void
@@ -162,7 +160,7 @@ class InventoryTest extends TestCase
 
         $pending->update(['status' => 'review']);
         $this->getJson($url)->assertOk()
-            ->assertExactJson(['saved' => 3, 'pending' => 0, 'review' => 2, 'registered' => 1]);
+            ->assertJson(['saved' => 3, 'pending' => 0, 'review' => 2, 'registered' => 1]);
     }
 
     public function test_review_message_is_hidden_for_existing_and_new_clear_results(): void
@@ -426,7 +424,7 @@ class InventoryTest extends TestCase
         $this->assertSame('SN-002', $photo->refresh()->serial);
     }
 
-    public function test_duplicate_auto_recognition_requires_correction_before_export(): void
+    public function test_duplicate_auto_recognition_requires_correction_before_completion(): void
     {
         config(['inventory.auto_register' => true]);
         $this->mock(SerialRecognition::class)->shouldReceive('analyze')->twice()->andReturn([
@@ -437,9 +435,9 @@ class InventoryTest extends TestCase
 
         $batch = $this->company->inventoryBatches()->create(['name' => '動作確認']);
         $path = "/batches/{$batch->id}";
-        $this->getJson($path.'/state')->assertJsonPath('can_export', false);
-        $this->get($path.'/csv')->assertConflict();
-        $this->get($path.'/excel')->assertConflict();
+        $this->getJson($path.'/state')->assertJsonPath('can_complete', false);
+        $this->get($path.'/csv')->assertNotFound();
+        $this->get($path.'/excel')->assertNotFound();
 
         $photos = [];
         foreach (['label-a.png', 'label-b.png'] as $filename) {
@@ -452,30 +450,13 @@ class InventoryTest extends TestCase
         $this->assertSame('000137', $first->serial);
         $this->assertSame('review', $duplicate->status);
         $this->assertSame('000137', $duplicate->candidate);
-        $this->getJson($path.'/state')->assertJsonPath('can_export', false);
-        $this->get($path.'/csv')->assertConflict();
-        $this->get($path.'/excel')->assertConflict();
+        $this->getJson($path.'/state')->assertJsonPath('can_complete', false);
+        $this->postJson($path.'/complete')->assertUnprocessable();
         $this->patchJson($path.'/photos/'.$duplicate->id, ['serial' => '000137'])->assertUnprocessable();
         $longSerial = '12345678901234567890';
         $this->patchJson($path.'/photos/'.$duplicate->id, ['serial' => $longSerial])->assertNoContent();
-        $this->getJson($path.'/state')->assertJsonPath('can_export', true);
-
-        $response = $this->get($path.'/csv')->assertOk();
-        $this->assertSame("\xEF\xBB\xBF連番,シリアル番号\r\n1,000137\r\n2,$longSerial\r\n", $response->streamedContent());
-
-        $response = $this->get($path.'/excel')->assertOk()
-            ->assertDownload('inventory-'.$batch->id.'.xlsx');
-        $file = tmpfile();
-        fwrite($file, $response->streamedContent());
-        try {
-            $workbook = (new Xlsx)->load(stream_get_meta_data($file)['uri']);
-            $sheet = $workbook->getActiveSheet();
-            $this->assertSame([['連番', 'シリアル番号'], [1, '000137'], [2, $longSerial]], $sheet->toArray(formatData: false));
-            $this->assertSame(DataType::TYPE_STRING, $sheet->getCell('B2')->getDataType());
-            $this->assertSame(DataType::TYPE_STRING, $sheet->getCell('B3')->getDataType());
-            $workbook->disconnectWorksheets();
-        } finally {
-            fclose($file);
-        }
+        $this->getJson($path.'/state')->assertJsonPath('can_complete', true);
+        $this->post($path.'/complete')->assertRedirect(route('inventory.show', $batch));
+        $this->assertSame(['000137', $longSerial], $this->company->units()->orderBy('id')->pluck('serial')->all());
     }
 }

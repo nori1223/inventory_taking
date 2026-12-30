@@ -5,23 +5,28 @@
 @section('content')
     <div class="page-heading">
         <div>
-            <a class="back" href="{{ route('inventory.index') }}"><span class="chevron" aria-hidden="true"></span>入荷一覧</a>
+            <a class="back" href="{{ route($batch->listRoute()) }}"><span class="chevron" aria-hidden="true"></span>{{ $batch->label() }}一覧</a>
             <h1>{{ $batch->name }}</h1>
-            <p class="muted">読取方式 {{ $batch->recognitionLabel() }}</p>
+            <p class="muted">{{ $batch->type === 'outbound' ? '出庫先' : $batch->label() }} · {{ $batch->recognitionLabel() }}
+                @if ($batch->completed_at)
+                    · 完了 {{ $batch->completed_at->format('Y/m/d H:i') }} · {{ $batch->operator->name }}
+                @else
+                    · 作業中
+                @endif
+            </p>
         </div>
+        @if (!$batch->completed_at)
         <div class="actions">
-            <a class="button primary" href="{{ route('inventory.capture', $batch) }}"><span class="camera-mark" aria-hidden="true"></span>シリアル番号を撮影</a>
-            <div class="actions" data-export @if(! $state['can_export']) hidden @endif>
-                <a class="button" href="{{ route('inventory.csv', $batch) }}">CSVを出力</a>
-                <a class="button" href="{{ route('inventory.excel', $batch) }}">Excelを出力</a>
-            </div>
-            <button class="danger" type="button" id="delete-batch" aria-haspopup="dialog" hidden>入荷を削除</button>
+            <a class="button primary" href="{{ route('inventory.capture', $batch) }}"><span class="camera-mark" aria-hidden="true"></span>{{ $batch->type === 'stocktake' ? ($state['saved'] ? '連続撮影を再開' : '連続撮影を開始') : 'シリアル番号を撮影' }}</a>
+            <button class="danger" type="button" id="delete-batch" aria-haspopup="dialog" hidden>{{ $batch->label() }}を削除</button>
         </div>
+        @endif
     </div>
 
+    @if (!$batch->completed_at)
     <dialog class="panel delete-dialog" id="delete-batch-dialog" aria-labelledby="delete-batch-title" aria-describedby="delete-batch-description">
-        <h2 id="delete-batch-title">入荷を削除しますか？</h2>
-        <p id="delete-batch-description">「{{ $batch->name }}」の入荷情報と、この入荷に紐づく写真・シリアル番号を削除します。</p>
+        <h2 id="delete-batch-title">{{ $batch->label() }}を削除しますか？</h2>
+        <p id="delete-batch-description">「{{ $batch->name }}」の作業記録と写真・シリアル番号を削除します。</p>
         <form method="post" action="{{ route('inventory.destroy', $batch) }}" class="actions">
             @csrf
             @method('DELETE')
@@ -29,19 +34,61 @@
             <button class="danger" type="submit">削除する</button>
         </form>
     </dialog>
+    @endif
 
-    <div class="batch-stack" id="batch" data-state="{{ route('inventory.state', ['batch' => $batch, 'ai_details' => $aiDetails ? '1' : null]) }}">
+    <div class="batch-stack" id="batch" data-type="{{ $batch->type }}" data-completed="{{ (int) $state['completed'] }}" data-state="{{ route('inventory.state', ['batch' => $batch, 'ai_details' => $aiDetails ? '1' : null]) }}">
+        @if ($batch->type === 'stocktake')
+            <section class="panel progress-panel">
+                <h2>確認済み <span data-count="matched">{{ $state['matched'] }}</span> / {{ $state['targets'] }}台</h2>
+                <progress id="progress" value="{{ $state['matched'] }}" max="{{ max(1, $state['targets']) }}" aria-label="確認済みの割合"></progress>
+                <div class="actions">
+                    <button type="button" data-filter="matched">確認済みの一覧</button>
+                    <a class="button" href="{{ route('inventory.differences', $batch) }}">台帳にある未確認品 <span data-count="missing">{{ $state['missing'] }}</span>台</a>
+                    <a class="button" href="{{ route('inventory.differences', ['batch' => $batch, 'view' => 'extra']) }}">台帳にない現物 <span data-count="extra">{{ $state['extra'] }}</span>台</a>
+                </div>
+            </section>
+        @endif
         @include('inventory.summary')
 
+        @if (!$batch->completed_at)
+            <div class="actions">
+                <button type="button" data-filter="review" id="review-results" @if (!$state['review']) hidden @endif>要確認を処理</button>
+                <button type="button" id="complete" class="primary" disabled>{{ $batch->type === 'inbound' ? '入荷登録' : ($batch->type === 'outbound' ? '出庫を確定' : '棚卸しを完了') }}</button>
+                <p id="complete-note" class="muted"></p>
+            </div>
+            <dialog class="panel delete-dialog" id="complete-dialog" aria-labelledby="complete-title">
+                <h2 id="complete-title">{{ $batch->label() }}の確認</h2>
+                @if ($batch->type === 'stocktake')
+                    <p>確認済み <span data-count="matched"></span>台 · 未確認 <span data-count="missing"></span>台 · 台帳にない現物 <span data-count="extra"></span>台</p>
+                    <p>差異は履歴に残ります。完了後は撮影結果を変更できません。</p>
+                @else
+                    <p>{{ $batch->type === 'outbound' ? '出庫先 ' : '' }}{{ $batch->name }}</p>
+                    <ol id="confirm-serials"></ol>
+                @endif
+                <form class="actions" method="post" action="{{ route('inventory.complete', $batch) }}">
+                    @csrf
+                    <input type="hidden" name="revision" value="{{ $state['revision'] }}">
+                    <button type="submit" formmethod="dialog" autofocus>キャンセル</button>
+                    <button type="submit" class="primary" id="confirm-complete"></button>
+                </form>
+            </dialog>
+        @endif
         <section class="panel results-panel">
             <h2>認識結果</h2>
+            @if (!$batch->completed_at)
             <p class="muted" id="mode-note">{{ $state['auto_register'] ? '明確に読めた番号は自動登録します。要確認分を確認してください。' : '写真とシリアル番号を確認して登録してください。' }}</p>
+            @endif
             <div class="results-toolbar" id="results-toolbar" hidden>
                 <label>ステータス
                     <select id="result-filter">
                         <option value="all">すべて</option>
-                        <option value="review" selected>要確認</option>
-                        <option value="registered">登録済み</option>
+                        @if (!$batch->completed_at)<option value="review" selected>要確認</option>@endif
+                        @if ($batch->type === 'stocktake')
+                            <option value="matched">確認済み</option>
+                            <option value="extra">台帳にない現物</option>
+                        @else
+                            <option value="registered">{{ $batch->type === 'outbound' ? '出庫候補' : '登録済み' }}</option>
+                        @endif
                     </select>
                 </label>
                 <button class="primary" type="button" id="bulk-register" hidden disabled>まとめて登録</button>

@@ -1,57 +1,98 @@
 @extends('inventory.layout')
 
+@section('title', $label.'一覧')
+
 @section('content')
-    <h1 class="list-heading">入荷一覧</h1>
+    <div class="page-heading">
+        <h1>{{ $label }}一覧</h1>
+        @if ($type === 'stocktake')
+            <a href="{{ route('inventory.ledger') }}" class="button">現在の在庫 {{ $stockCount }}台</a>
+        @endif
+    </div>
     <div class="home-stack">
         @if ($deleteNotice)
-            <p class="status-success" role="status">入荷情報を削除しました。</p>
+            <p class="status-success" role="status">{{ $label }}情報を削除しました。</p>
             @if ($deleteNotice['cleanup_failed'])
                 <p class="error" role="alert">一部の写真ファイルを削除できませんでした。</p>
             @endif
         @endif
-        <section class="panel work-panel new-batch">
-            <h2>新しい入荷</h2>
-            <form method="post" action="{{ route('inventory.create') }}" class="new-batch-form">
-                @csrf
-                <label>入荷名<input name="name" required maxlength="100" value="{{ old('name') }}" placeholder="製品名など" @error('name') aria-invalid="true" aria-describedby="name-error" @enderror></label>
-                <label>読取方式
-                    <select name="recognition_method" @error('recognition_method') aria-invalid="true" aria-describedby="method-error" @enderror>
-                        @foreach (\App\Models\InventoryBatch::RECOGNITION_METHODS as $method => $label)
-                            <option value="{{ $method }}" @selected(old('recognition_method', 'tesseract') === $method)>{{ $label }}</option>
-                        @endforeach
-                    </select>
-                </label>
-                <button class="primary" type="submit"><span class="add-mark" aria-hidden="true">+</span>入荷を開始</button>
-                @error('name')<p id="name-error" class="error" role="alert">入荷名を100文字以内で入力してください。</p>@enderror
-                @error('recognition_method')<p id="method-error" class="error" role="alert">読取方式を選択してください。</p>@enderror
-            </form>
-        </section>
+
+        @if ($type === 'outbound' && $stocktake)
+            <p class="panel"><a href="{{ route('inventory.show', $stocktake) }}">棚卸し中</a>のため、出庫の開始と確定は棚卸しの完了後に行ってください。</p>
+        @endif
+
+        @if ($active->isNotEmpty())
+            <section class="history">
+                <h2>作業中の{{ $label }}</h2>
+                @foreach ($active as $batch)
+                    <a class="panel active-batch" href="{{ route('inventory.show', $batch) }}">
+                        <span class="history-item">
+                            <strong>{{ $batch->name }}</strong>
+                            <small>{{ $batch->created_at->format('Y/m/d H:i') }} · {{ $batch->recognitionLabel() }}</small>
+                        </span>
+                        @if ($type === 'stocktake')
+                            <span>確認済み <strong>{{ $batch->matched_count }} / {{ $batch->targets_count }}台</strong></span>
+                            <progress value="{{ $batch->matched_count }}" max="{{ max(1, $batch->targets_count) }}" aria-label="確認済みの割合"></progress>
+                        @else
+                            <span>{{ $type === 'outbound' ? '出庫候補' : '登録済み' }} {{ $batch->registered_count }}台</span>
+                        @endif
+                        <span class="button primary">作業を再開</span>
+                    </a>
+                @endforeach
+            </section>
+        @endif
+
+        @if (!$stocktake || $type === 'inbound')
+            <section class="panel work-panel new-batch">
+                <h2>新しい{{ $label }}</h2>
+                @if ($type === 'stocktake')
+                    <p class="muted">会社の全在庫を照合します。作業中の入荷は次回の対象になります。</p>
+                @elseif ($type === 'inbound' && $stocktake)
+                    <p class="muted">棚卸し中に入荷登録した製品は次回の棚卸し対象です。</p>
+                @endif
+                <form method="post" action="{{ route('inventory.create') }}" class="new-batch-form">
+                    @csrf
+                    <input type="hidden" name="type" value="{{ $type }}">
+                    <label>{{ $type === 'outbound' ? '出庫先' : $label.'名' }}
+                        <input name="name" required maxlength="100" value="{{ old('name', $type === 'stocktake' ? now()->format('Y年n月j日').' 棚卸し' : '') }}" placeholder="{{ $type === 'outbound' ? '取引先名など' : '製品名など' }}">
+                    </label>
+                    <label>読取方式
+                        <select name="recognition_method">
+                            @foreach (\App\Models\InventoryBatch::RECOGNITION_METHODS as $method => $text)
+                                <option value="{{ $method }}" @selected(old('recognition_method', 'tesseract') === $method)>{{ $text }}</option>
+                            @endforeach
+                        </select>
+                    </label>
+                    <button class="primary" type="submit">{{ $label }}を開始</button>
+                </form>
+            </section>
+        @endif
+
         <section class="history">
-            <h2>これまでの入荷</h2>
-            @if($batches->isEmpty())
-                <p class="history-empty muted">入荷データはまだありません。</p>
-            @else
-                <ul class="history-list">
-                    @foreach($batches as $batch)
-                        <li>
-                            <a class="history-row" href="{{ route('inventory.show', $batch) }}">
-                                <span class="history-item">
-                                    <strong>{{ $batch->name }}</strong>
-                                    <small>{{ $batch->created_at->timezone('Asia/Tokyo')->format('Y/m/d H:i') }} · {{ $batch->recognitionLabel() }}</small>
-                                </span>
-                                <span class="count">登録済み <strong>{{ $batch->registered_count }}</strong> 件</span>
-                                <span class="chevron" aria-hidden="true"></span>
-                            </a>
-                        </li>
-                    @endforeach
-                </ul>
-            @endif
-            @if($batches->hasPages())
-                <nav class="pagination" aria-label="入荷一覧のページ">
-                    @if($batches->previousPageUrl())<a href="{{ $batches->previousPageUrl() }}">前へ</a>@endif
-                    @if($batches->nextPageUrl())<a href="{{ $batches->nextPageUrl() }}">次へ</a>@endif
-                </nav>
-            @endif
+            <h2>完了した{{ $label }}</h2>
+            <ul class="history-list">
+                @forelse ($history as $batch)
+                    <li>
+                        <a class="history-row" href="{{ route('inventory.show', $batch) }}">
+                            <span class="history-item">
+                                <strong>{{ $batch->name }}</strong>
+                                <small>{{ $batch->completed_at->format('Y/m/d H:i') }}</small>
+                            </span>
+                            <span class="count">
+                                @if ($type === 'stocktake')
+                                    確認 {{ $batch->matched_count }}/{{ $batch->targets_count }}台 · 差異 {{ $batch->targets_count + $batch->registered_count - 2 * $batch->matched_count }}台
+                                @else
+                                    {{ $label }} {{ $batch->registered_count }}台
+                                @endif
+                            </span>
+                            <span class="chevron" aria-hidden="true"></span>
+                        </a>
+                    </li>
+                @empty
+                    <li class="history-empty muted">完了した{{ $label }}はありません。</li>
+                @endforelse
+            </ul>
+            @include('inventory.pagination', ['pages' => $history])
         </section>
     </div>
 @endsection
