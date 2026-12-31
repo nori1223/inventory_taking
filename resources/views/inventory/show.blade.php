@@ -8,7 +8,7 @@
             <a class="back" href="{{ route($batch->listRoute()) }}"><span class="chevron" aria-hidden="true"></span>{{ $batch->label() }}一覧</a>
             <h1>{{ $batch->title() }}</h1>
             @if ($batch->type !== 'inbound')
-                <p>{{ $batch->product?->label() }}</p>
+                <p>{{ $batch->product->label() }}</p>
             @endif
             <p class="muted">{{ $batch->type === 'outbound' ? '出庫先' : $batch->label() }} · {{ $batch->recognitionLabel() }}
                 @if ($batch->completed_at)
@@ -61,7 +61,7 @@
             </div>
             <dialog class="panel delete-dialog" id="complete-dialog" aria-labelledby="complete-title">
                 <h2 id="complete-title">{{ $batch->label() }}の確認</h2>
-                <p>{{ $batch->product?->label() }}</p>
+                <p>{{ $batch->product->label() }}</p>
                 @if ($batch->type === 'stocktake')
                     <p>確認済み <span data-count="matched"></span>台 · 未確認 <span data-count="missing"></span>台 · 台帳にない現物 <span data-count="extra"></span>台</p>
                     <p>差異は履歴に残ります。完了後は撮影結果を変更できません。</p>

@@ -7,7 +7,7 @@
         <div>
             <a class="back" href="{{ route('inventory.ledger') }}">在庫台帳に戻る</a>
             <h1>{{ $unit->serial }}</h1>
-            <p class="muted">{{ $unit->product?->label() }}</p>
+            <p class="muted">{{ $unit->product->label() }}</p>
         </div>
         <span class="tag {{ $history->first()->shipped_at ? '' : 'registered' }}">{{ $history->first()->removal ? '在庫除外' : ($history->first()->shipped_at ? '出庫済み' : '在庫中') }}</span>
     </div>

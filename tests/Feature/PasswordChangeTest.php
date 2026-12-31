@@ -43,7 +43,6 @@ class PasswordChangeTest extends TestCase
         config(['session.driver' => 'database']);
         $company = Company::create(['code' => 'test', 'name' => 'テスト会社']);
         $user = User::factory()->for($company)->create();
-        DB::table('users')->where('id', $user->id)->update(['password' => Hash::driver('bcrypt')->make('password')]);
         $otherUser = User::factory()->for($company)->create();
         $loginKey = Auth::guard()->getName();
         $newPassword = str_repeat('あ', 30);

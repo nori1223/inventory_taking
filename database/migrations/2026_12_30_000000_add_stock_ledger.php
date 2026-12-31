@@ -8,16 +8,10 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('inventory_batches', function (Blueprint $table) {
-            $table->string('type', 16)->default('inbound');
-            $table->timestamp('completed_at')->nullable();
-            $table->foreignId('completed_by')->nullable()->constrained('users')->restrictOnDelete();
-            $table->index(['company_id', 'type', 'completed_at']);
-        });
-
         Schema::create('inventory_units', function (Blueprint $table) {
             $table->id();
             $table->foreignId('company_id')->constrained()->restrictOnDelete();
+            $table->foreignId('product_id')->constrained()->restrictOnDelete();
             $table->string('serial', 80);
             $table->string('serial_key', 64);
             // 出庫後はNULLにして同じ番号の再入荷を許可する。
@@ -29,8 +23,8 @@ return new class extends Migration
             $table->foreignId('shipped_by')->nullable()->constrained('users')->restrictOnDelete();
             $table->timestamp('received_at');
             $table->timestamp('shipped_at')->nullable();
-            $table->unique(['company_id', 'active_key']);
-            $table->index(['company_id', 'serial_key']);
+            $table->unique(['company_id', 'product_id', 'active_key']);
+            $table->index(['company_id', 'product_id', 'serial_key']);
         });
 
         Schema::create('stocktake_targets', function (Blueprint $table) {
@@ -44,10 +38,5 @@ return new class extends Migration
     {
         Schema::dropIfExists('stocktake_targets');
         Schema::dropIfExists('inventory_units');
-        Schema::table('inventory_batches', function (Blueprint $table) {
-            $table->dropIndex(['company_id', 'type', 'completed_at']);
-            $table->dropConstrainedForeignId('completed_by');
-            $table->dropColumn(['type', 'completed_at']);
-        });
     }
 };

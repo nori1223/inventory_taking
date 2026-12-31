@@ -8,11 +8,28 @@ return new class extends Migration
 {
     public function up(): void
     {
+        Schema::create('products', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('company_id')->constrained()->restrictOnDelete();
+            $table->string('name', 100);
+            $table->string('model_number', 80)->default('');
+            $table->timestamps();
+            $table->unique(['company_id', 'name', 'model_number']);
+        });
+
         Schema::create('inventory_batches', function (Blueprint $table) {
             $table->id();
-            $table->string('name', 100);
-            $table->unsignedInteger('expected');
+            $table->foreignId('company_id')->constrained()->restrictOnDelete();
+            $table->foreignId('product_id')->constrained()->restrictOnDelete();
+            $table->string('type', 16)->default('inbound');
+            $table->string('stocktake_name', 100)->nullable();
+            $table->string('destination', 100)->nullable();
+            $table->string('recognition_method', 16)->default('tesseract');
+            $table->timestamp('completed_at')->nullable();
+            $table->foreignId('completed_by')->nullable()->constrained('users')->restrictOnDelete();
             $table->timestamps();
+            $table->index(['company_id', 'id']);
+            $table->index(['company_id', 'type', 'completed_at']);
         });
 
         Schema::create('inventory_photos', function (Blueprint $table) {
@@ -27,6 +44,7 @@ return new class extends Migration
             $table->string('reason', 160)->nullable();
             $table->string('model', 120)->nullable();
             $table->unsignedInteger('recognition_ms')->nullable();
+            $table->decimal('recognition_cost_jpy', 14, 8)->nullable();
             $table->timestamps();
             $table->unique(['inventory_batch_id', 'capture_id']);
             $table->unique(['inventory_batch_id', 'serial_key']);
@@ -37,5 +55,6 @@ return new class extends Migration
     {
         Schema::dropIfExists('inventory_photos');
         Schema::dropIfExists('inventory_batches');
+        Schema::dropIfExists('products');
     }
 };

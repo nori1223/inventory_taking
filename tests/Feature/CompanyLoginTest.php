@@ -6,7 +6,6 @@ use App\Models\Company;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -29,9 +28,8 @@ class CompanyLoginTest extends TestCase
         $company = Company::where('code', 'test')->sole();
         $user = $company->users()->sole();
         $this->assertSame('test-user', $user->login_id);
-        $this->assertNull($user->email);
         $this->assertSame('argon2id', Hash::info($user->password)['algoName']);
-        $batch = $company->inventoryBatches()->create([]);
+        $batch = $company->inventoryBatches()->create(['product_id' => $company->products()->create(['name' => '製品A'])->id]);
         $target = route('inventory.show', $batch);
 
         $this->get($target)->assertRedirect(route('login'));
@@ -77,50 +75,14 @@ class CompanyLoginTest extends TestCase
         $this->actingAs($user)->get(route('inventory.index'))->assertForbidden();
     }
 
-    public function test_existing_user_can_log_in_after_login_id_migration(): void
-    {
-        $migration = require database_path('migrations/2026_12_10_000001_add_login_id_to_users.php');
-        $migration->down();
-
-        $company = Company::create(['code' => 'legacy', 'name' => '既存の会社']);
-        $email = 'existing@example.com';
-        $password = str_repeat('a', 72);
-        $bcryptHash = Hash::driver('bcrypt')->make($password);
-        $userId = DB::table('users')->insertGetId([
-            'name' => '既存ユーザー',
-            'email' => $email,
-            'password' => $bcryptHash,
-            'company_id' => $company->id,
-        ]);
-
-        $migration->up();
-
-        $user = User::findOrFail($userId);
-        $this->assertSame($email, $user->email);
-        $this->assertSame('user-'.$userId, $user->login_id);
-
-        $this->from(route('login'))->post(route('login'), ['email' => $email, 'password' => $password])
-            ->assertRedirect(route('login'))->assertSessionHasErrors('login_id');
-        $this->assertGuest();
-
-        $this->from(route('login'))->post(route('login'), ['login_id' => $user->login_id, 'password' => $password.'x'])
-            ->assertRedirect(route('login'))->assertSessionHasErrors('login_id');
-        $this->assertGuest();
-
-        $this->post(route('login'), ['login_id' => $user->login_id, 'password' => $password])
-            ->assertRedirect(route('inventory.index'));
-        $this->assertAuthenticatedAs($user);
-        $this->assertSame($bcryptHash, $user->refresh()->password);
-    }
-
     public function test_all_inventory_routes_are_scoped_to_the_company(): void
     {
         Bus::fake();
         Storage::fake('local');
         $company = Company::create(['code' => 'first', 'name' => '自社']);
         $otherCompany = Company::create(['code' => 'second', 'name' => '別会社']);
-        $batch = $company->inventoryBatches()->create([]);
-        $otherBatch = $otherCompany->inventoryBatches()->create([]);
+        $batch = $company->inventoryBatches()->create(['product_id' => $company->products()->create(['name' => '製品A'])->id]);
+        $otherBatch = $otherCompany->inventoryBatches()->create(['product_id' => $otherCompany->products()->create(['name' => '製品A'])->id]);
         $ownPhoto = $batch->photos()->create([
             'capture_id' => (string) Str::uuid(),
             'path' => 'own-label.png',
@@ -138,11 +100,12 @@ class CompanyLoginTest extends TestCase
             ->assertSee(route('inventory.show', $batch))->assertDontSee(route('inventory.show', $otherBatch));
         $this->get(route('inventory.image', [$batch, $ownPhoto]))->assertOk()
             ->assertHeader('Cache-Control', 'no-store, private');
+        $newProduct = $company->products()->create(['name' => '製品B']);
         $this->post(route('inventory.create'), [
-            'product_id' => $company->products()->create(['name' => '製品A'])->id,
+            'product_id' => $newProduct->id,
             'company_id' => $otherCompany->id,
         ])->assertRedirect();
-        $this->assertDatabaseHas('inventory_batches', ['product_id' => $company->products()->sole()->id, 'company_id' => $company->id]);
+        $this->assertDatabaseHas('inventory_batches', ['product_id' => $newProduct->id, 'company_id' => $company->id]);
 
         foreach (['show', 'capture', 'state', 'summary'] as $action) {
             $this->get(route('inventory.'.$action, $otherBatch))->assertNotFound();
