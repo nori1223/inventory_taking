@@ -503,6 +503,7 @@ function setupResults(batch) {
         if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
         if (byId('progress')) byId('progress').value = state.matched;
         if (complete && inbound) {
+            complete.form.hidden = filter.value === 'received';
             byId('delete-batch').hidden = state.received > 0;
             if (state.received) byId('delete-batch-dialog').close();
             complete.form.elements.revision.value = state.revision;
