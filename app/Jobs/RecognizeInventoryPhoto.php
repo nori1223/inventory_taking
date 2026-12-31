@@ -56,13 +56,13 @@ class RecognizeInventoryPhoto implements ShouldQueue
                 'recognition_ms' => $response['duration_ms'],
                 'recognition_cost_jpy' => $response['cost_jpy'] ?? null,
                 'status' => 'review',
-                'reason' => $result['status'] === 'unreadable' ? '番号を読み取れませんでした。' : '番号を確認してください。',
+                'reason' => $result['status'] === 'unreadable' ? '番号を読み取れませんでした。' : InventoryPhoto::REVIEW_PROMPT,
             ]);
 
             if ($valid && $result['status'] === 'clear') {
                 if ($error = $batch->serialError($serial, $photo->id)) {
                     $photo->reason = $error;
-                } elseif (config('inventory.auto_register')) {
+                } elseif ($batch->type === 'inbound' || config('inventory.auto_register')) {
                     $photo->register($serial);
                 } else {
                     $photo->reason = null;

@@ -166,7 +166,7 @@ class InventoryTest extends TestCase
             ->assertJson(['saved' => 3, 'pending' => 0, 'review' => 2, 'registered' => 1]);
     }
 
-    public function test_review_message_is_hidden_for_existing_and_new_clear_results(): void
+    public function test_inbound_accepts_recognized_numbers_together_and_saves_corrections_before_receipt(): void
     {
         config(['inventory.auto_register' => false]);
         $batch = $this->company->inventoryBatches()->create(['product_id' => $this->productId]);
@@ -174,6 +174,7 @@ class InventoryTest extends TestCase
             'capture_id' => (string) Str::uuid(),
             'path' => 'old.png',
             'status' => 'review',
+            'candidate' => 'SN-001',
             'reason' => '試験運用中です。写真と認識候補を照合してください。',
         ]);
         $photo = $batch->photos()->create(['capture_id' => (string) Str::uuid(), 'path' => 'new.png']);
@@ -184,15 +185,24 @@ class InventoryTest extends TestCase
         ]);
         (new RecognizeInventoryPhoto($batch->id, $photo->id))->handle(app(SerialRecognition::class));
 
-        $this->assertNull($photo->refresh()->reason);
+        $this->assertSame('SN-123', $photo->refresh()->serial);
         $this->get(route('inventory.show', $batch))->assertOk()
-            ->assertSee('写真とシリアル番号を確認して登録してください。')
-            ->assertDontSee('精度確認モードです。');
-        $this->getJson(route('inventory.state', $batch))->assertOk()
+            ->assertSee('入荷する')
+            ->assertDontSee('まとめて登録')
+            ->assertDontSee('>登録</button>', false);
+        $state = $this->getJson(route('inventory.state', $batch))->assertOk()
+            ->assertJsonPath('can_complete', true)
             ->assertJsonMissing(['reason' => $existing->reason]);
         $this->getJson(route('inventory.state', ['batch' => $batch, 'ai_details' => '1']))->assertOk()
             ->assertJsonStructure(['photos' => [['recognition_cost_jpy'], ['recognition_cost_jpy']]])
             ->assertJsonPath('photos.1.recognition_cost_jpy', null);
+
+        $this->patchJson(route('inventory.register', [$batch, $photo]), ['serial' => 'SN-124'])->assertNoContent();
+        $this->postJson(route('inventory.complete', $batch), ['revision' => $state->json('revision')])->assertUnprocessable();
+        $this->assertSame(0, $this->company->units()->count());
+        $revision = $this->getJson(route('inventory.state', $batch))->json('revision');
+        $this->post(route('inventory.complete', $batch), ['revision' => $revision])->assertRedirect();
+        $this->assertSame(['SN-001', 'SN-124'], $this->company->units()->orderBy('serial')->pluck('serial')->all());
     }
 
     public function test_new_batches_default_to_tesseract_and_validate_the_selected_method(): void
@@ -225,7 +235,7 @@ class InventoryTest extends TestCase
             'duration_ms' => 800,
         ];
         Process::fake(['*' => Process::result(output: json_encode($response))]);
-        $batch = $this->company->inventoryBatches()->create(['product_id' => $this->productId]);
+        $batch = $this->company->inventoryBatches()->create(['type' => 'stocktake', 'product_id' => $this->productId]);
         $this->post(route('inventory.upload', $batch), [
             'capture_id' => (string) Str::uuid(),
             'image' => UploadedFile::fake()->image('label.png'),

@@ -81,7 +81,9 @@ class InventoryBatch extends Model
 
     public function revision(Collection $photos): string
     {
-        return hash('sha256', $photos->sortBy('id')->values()->map(fn ($photo) => [$photo->id, $photo->serial])->toJson());
+        return hash('sha256', $photos->sortBy('id')->values()->map(fn ($photo) => [
+            $photo->id, $photo->status, $photo->serial, $photo->candidate,
+        ])->toJson());
     }
 
     public function serialError(string $serial, ?int $photoId = null): ?string

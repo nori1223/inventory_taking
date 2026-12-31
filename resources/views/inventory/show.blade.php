@@ -53,10 +53,10 @@
         @endif
         @include('inventory.summary')
 
-        @if (!$batch->completed_at)
+        @if (!$batch->completed_at && $batch->type !== 'inbound')
             <div class="actions">
                 <button type="button" data-filter="review" id="review-results" @if (!$state['review']) hidden @endif>要確認を処理</button>
-                <button type="button" id="complete" class="primary" disabled>{{ $batch->type === 'inbound' ? '入荷登録' : ($batch->type === 'outbound' ? '出庫を確定' : '棚卸しを完了') }}</button>
+                <button type="button" id="complete" class="primary" disabled>{{ $batch->type === 'outbound' ? '出庫を確定' : '棚卸しを完了' }}</button>
                 <p id="complete-note" class="muted"></p>
             </div>
             <dialog class="panel delete-dialog" id="complete-dialog" aria-labelledby="complete-title">
@@ -82,29 +82,43 @@
         <section class="panel results-panel">
             <h2>認識結果</h2>
             @if (!$batch->completed_at)
-            <p class="muted" id="mode-note">{{ $state['auto_register'] ? '明確に読めた番号は自動登録します。要確認分を確認してください。' : '写真とシリアル番号を確認して登録してください。' }}</p>
+                @if ($batch->type === 'inbound')
+                    <p class="muted" id="mode-note">写真と番号を照合してください。修正した番号は入力欄を離れると自動で保存されます。</p>
+                @else
+                    <p class="muted" id="mode-note">{{ $state['auto_register'] ? '明確に読めた番号は自動登録します。要確認分を確認してください。' : '写真とシリアル番号を確認して登録してください。' }}</p>
+                @endif
             @endif
             <div class="results-toolbar" id="results-toolbar" hidden>
                 <label>ステータス
                     <select id="result-filter">
                         <option value="all">すべて</option>
-                        @if (!$batch->completed_at)<option value="review" selected>要確認</option>@endif
+                        @if (!$batch->completed_at)<option value="review" @selected($batch->type !== 'inbound')>要確認</option>@endif
                         @if ($batch->type === 'stocktake')
                             <option value="matched">確認済み</option>
                             <option value="extra">台帳にない現物</option>
                         @else
-                            <option value="registered">{{ $batch->type === 'outbound' ? '出庫候補' : '登録済み' }}</option>
+                            <option value="registered">{{ $batch->type === 'outbound' ? '出庫候補' : ($batch->completed_at ? '入荷済み' : '入荷予定') }}</option>
                         @endif
                     </select>
                 </label>
-                <button class="primary" type="button" id="bulk-register" hidden disabled>まとめて登録</button>
+                @if ($batch->type !== 'inbound')
+                    <button class="primary" type="button" id="bulk-register" hidden disabled>まとめて登録</button>
+                @endif
             </div>
-            <p id="bulk-status" role="status"></p>
+            @if ($batch->type !== 'inbound')<p id="bulk-status" role="status"></p>@endif
             <p class="error" id="result-error" role="alert" hidden></p>
             <p class="muted" id="empty">認識が終わった写真がここに表示されます。</p>
             <ul class="results" id="results" role="list"></ul>
             <button type="button" id="more" hidden>さらに表示</button>
         </section>
+        @if (!$batch->completed_at && $batch->type === 'inbound')
+            <form class="actions" method="post" action="{{ route('inventory.complete', $batch) }}">
+                @csrf
+                <input type="hidden" name="revision" value="{{ $state['revision'] }}">
+                <button type="submit" id="complete" class="primary" disabled>入荷する</button>
+                <p id="complete-note" class="muted"></p>
+            </form>
+        @endif
     </div>
     <template id="result-template">
         <li class="result">
@@ -129,7 +143,9 @@
                 <p class="muted reason"></p>
                 <div class="result-controls">
                     <label class="serial-field">シリアル番号<input name="serial" type="text" required maxlength="80" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
-                    <button class="primary" type="submit">登録</button>
+                    @if ($batch->type !== 'inbound')
+                        <button class="primary" type="submit">登録</button>
+                    @endif
                 </div>
                 <p class="error row-error" role="alert" hidden></p>
             </form>

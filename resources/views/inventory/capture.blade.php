@@ -15,7 +15,7 @@
         </div>
     </div>
 
-    <div class="batch-stack" id="capture" data-upload="{{ route('inventory.upload', $batch) }}" data-summary="{{ route('inventory.summary', $batch) }}">
+    <div class="batch-stack" id="capture" data-type="{{ $batch->type }}" data-upload="{{ route('inventory.upload', $batch) }}" data-summary="{{ route('inventory.summary', $batch) }}">
         @include('inventory.summary')
         <p class="muted" id="latest-result" aria-live="polite"></p>
 

@@ -54,16 +54,24 @@ class StockLedger
             }
 
             $photos = $batch->photos()->get();
+            if ($revision !== null && $revision !== $batch->revision($photos)) {
+                throw ValidationException::withMessages(['photos' => '撮影結果が変わりました。最新の内容を確認してください。']);
+            }
+            if ($batch->type === 'inbound' && $revision !== null) {
+                foreach ($photos->where('status', 'review') as $photo) {
+                    $serial = $photo->inboundSerial();
+                    if ($serial === null || ! $photo->register($serial)) {
+                        throw ValidationException::withMessages(['photos' => '番号を確認してください。重複や空欄がある場合は修正してください。']);
+                    }
+                    $photo->save();
+                }
+            }
             if ($photos->contains(fn ($photo) => $photo->status !== 'registered')) {
                 throw ValidationException::withMessages(['photos' => '認識待ち・要確認の写真をすべて処理してください。']);
             }
             if ($batch->type !== 'stocktake' && $photos->isEmpty()) {
                 throw ValidationException::withMessages(['photos' => '製品を1台以上撮影してください。']);
             }
-            if ($revision !== null && $revision !== $batch->revision($photos)) {
-                throw ValidationException::withMessages(['photos' => '撮影結果が変わりました。最新の内容を確認してください。']);
-            }
-
             $now = now();
             foreach ($photos as $photo) {
                 if ($batch->type === 'inbound') {

@@ -9,6 +9,8 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 class InventoryPhoto extends Model
 {
     public const SERIAL_PATTERN = '/\A[A-Za-z0-9][A-Za-z0-9._\/-]{0,79}\z/';
+    public const REVIEW_PROMPT = '番号を確認してください。';
+    public const LEGACY_REVIEW_PROMPT = '試験運用中です。写真と認識候補を照合してください。';
 
     protected $fillable = [
         'capture_id', 'path', 'status', 'serial', 'serial_key', 'candidate', 'reason', 'model', 'recognition_ms',
@@ -25,6 +27,21 @@ class InventoryPhoto extends Model
     public function receivedUnit(): HasOne
     {
         return $this->hasOne(InventoryUnit::class, 'inbound_photo_id');
+    }
+
+    public function inboundSerial(): ?string
+    {
+        if ($this->status === 'registered') {
+            return $this->serial;
+        }
+
+        // 入荷時の一括確認に、旧方式の認識候補と要確認の候補も含める。
+        if ($this->status === 'review' && in_array($this->reason, [null, self::REVIEW_PROMPT, self::LEGACY_REVIEW_PROMPT], true)
+            && preg_match(self::SERIAL_PATTERN, $this->candidate ?? '')) {
+            return $this->candidate;
+        }
+
+        return null;
     }
 
     public function register(string $serial): bool

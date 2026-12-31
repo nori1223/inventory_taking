@@ -292,13 +292,19 @@ class InventoryController extends Controller
         $targets = $batch->type === 'stocktake' ? $batch->targets()->pluck('serial_key')->flip() : null;
         $matched = $targets ? $photos->where('status', 'registered')->filter(fn ($photo) => $targets->has($photo->serial_key))->count() : 0;
         $blocked = $batch->type === 'outbound' && $batch->company->activeStocktake();
+        $ready = $summary['registered'] === $summary['saved'];
+        if ($batch->type === 'inbound') {
+            $serials = $photos->map->inboundSerial();
+            $ready = ! $serials->containsStrict(null)
+                && $serials->uniqueStrict()->count() === $photos->count();
+        }
 
         return [
             ...$summary,
             'completed' => (bool) $batch->completed_at,
             'blocked' => (bool) $blocked,
-            'can_complete' => ! $batch->completed_at && ! $blocked && $summary['registered'] === $summary['saved']
-                && ($summary['registered'] > 0 || $targets !== null),
+            'can_complete' => ! $batch->completed_at && ! $blocked && $ready
+                && ($summary['saved'] > 0 || $targets !== null),
             'revision' => $batch->revision($photos),
             'targets' => $targets?->count(),
             'matched' => $matched,
@@ -312,7 +318,7 @@ class InventoryController extends Controller
                     'serial' => $photo->serial,
                     'match' => $targets && $photo->status === 'registered' ? ($targets->has($photo->serial_key) ? 'matched' : 'extra') : null,
                     'candidate' => $photo->candidate,
-                    'reason' => $photo->reason === '試験運用中です。写真と認識候補を照合してください。' ? null : $photo->reason,
+                    'reason' => $photo->reason === InventoryPhoto::LEGACY_REVIEW_PROMPT ? null : $photo->reason,
                     'recognition_ms' => $photo->recognition_ms,
                     ...($aiDetails ? ['recognition_cost_jpy' => $photo->recognition_cost_jpy] : []),
                     'image' => route('inventory.image', [$batch, $photo]),

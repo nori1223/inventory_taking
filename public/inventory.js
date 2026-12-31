@@ -72,7 +72,8 @@ function setupCapture(capture) {
                 renderCounts(capture, counts);
                 const latest = counts.latest;
                 if (latest) {
-                    const status = latest.status === 'registered' ? '登録済み' : '要確認';
+                    const status = latest.status !== 'registered' ? '要確認'
+                        : capture.dataset.type === 'inbound' ? '入荷予定' : '登録済み';
                     byId('latest-result').textContent = ['直近の読取結果', latest.serial, status, latest.reason].filter(Boolean).join(' · ');
                 }
             }
@@ -251,6 +252,8 @@ function setupResults(batch) {
     const dialog = byId('complete-dialog');
     const type = batch.dataset.type;
     const completed = batch.dataset.completed === '1';
+    const inbound = type === 'inbound';
+    const readyLabel = inbound ? (completed ? '入荷済み' : '入荷予定') : type === 'outbound' ? '出庫候補' : '登録済み';
     const list = byId('results');
     const preview = byId('photo-preview');
     const toolbar = byId('results-toolbar');
@@ -272,13 +275,15 @@ function setupResults(batch) {
 
     function updateBulkControls() {
         const count = displayedRows.length;
-        bulkButton.hidden = filter.value !== 'review' || !count;
-        bulkButton.disabled = !count || bulkRunning || pendingChanges > 0;
-        bulkButton.textContent = `表示中の${count}件をまとめて登録`;
+        if (bulkButton) {
+            bulkButton.hidden = filter.value !== 'review' || !count;
+            bulkButton.disabled = !count || bulkRunning || pendingChanges > 0;
+            bulkButton.textContent = `表示中の${count}件をまとめて登録`;
+        }
         filter.disabled = bulkRunning;
         more.disabled = bulkRunning;
         if (complete) {
-            complete.disabled = !state?.can_complete || bulkRunning || pendingChanges > 0
+            complete.disabled = submitting || !state?.can_complete || bulkRunning || pendingChanges > 0
                 || Array.from(rows.values()).some(hasUnfinishedEdit);
         }
     }
@@ -325,7 +330,10 @@ function setupResults(batch) {
         lockRow(entry, true);
         updateBulkControls();
         try {
-            if (await change()) await refreshAfterChange();
+            if (await change()) {
+                if (inbound) state.can_complete = false;
+                await refreshAfterChange();
+            }
         } finally {
             entry.saving = false;
             pendingChanges--;
@@ -340,7 +348,13 @@ function setupResults(batch) {
         const error = row.querySelector('.row-error');
         const serial = form.elements.serial;
         const entry = { row, form, serial, error, saving: false };
-        serial.addEventListener('input', updateBulkControls);
+        serial.addEventListener('input', () => {
+            if (inbound) {
+                message(error, '');
+                serial.removeAttribute('aria-invalid');
+            }
+            updateBulkControls();
+        });
         error.id = `photo-error-${photo.id}`;
         serial.setAttribute('aria-describedby', error.id);
         const photoLink = row.querySelector('.photo-link');
@@ -354,8 +368,19 @@ function setupResults(batch) {
             preview.showModal();
         });
 
+        if (inbound && !completed) {
+            serial.addEventListener('blur', () => {
+                if (serial.value !== serial.defaultValue || !error.hidden) {
+                    void changeRow(entry, () => register(entry));
+                }
+            });
+        }
         form.addEventListener('submit', event => {
             event.preventDefault();
+            if (inbound) {
+                serial.blur();
+                return;
+            }
             void changeRow(entry, () => register(entry));
         });
         row.querySelector('[data-action="retry"]').addEventListener('click', () => {
@@ -382,10 +407,10 @@ function setupResults(batch) {
 
         const tag = row.querySelector('.tag');
         tag.textContent = !registered ? '要確認' : photo.match === 'matched' ? '確認済み'
-            : photo.match === 'extra' ? '台帳にない現物' : type === 'outbound' ? '出庫候補' : '登録済み';
+            : photo.match === 'extra' ? '台帳にない現物' : readyLabel;
         if (completed) {
             serial.readOnly = true;
-            for (const button of form.querySelectorAll('button')) button.hidden = true;
+            for (const button of entry.form.querySelectorAll('button')) button.hidden = true;
         }
         tag.classList.toggle('registered', registered);
         row.querySelector('small').textContent = photo.recognition_ms === null ? '' : `${(photo.recognition_ms / 1000).toFixed(1)} 秒`;
@@ -397,8 +422,10 @@ function setupResults(batch) {
         }
         row.querySelector('.reason').textContent = photo.reason ?? '';
         const submit = row.querySelector('[type="submit"]');
-        submit.textContent = registered ? '変更を保存' : '登録';
-        submit.classList.toggle('primary', !registered);
+        if (submit) {
+            submit.textContent = registered ? '変更を保存' : '登録';
+            submit.classList.toggle('primary', !registered);
+        }
         row.querySelector('[data-action="retry"]').hidden = registered;
     }
 
@@ -419,7 +446,7 @@ function setupResults(batch) {
         empty.textContent = {
             all: '認識が終わった写真がここに表示されます。',
             review: '要確認の結果はありません。',
-            registered: '登録済みの結果はありません。',
+            registered: readyLabel + 'の結果はありません。',
             matched: '確認済みの製品はありません。',
             extra: '台帳にない現物はありません。',
         }[filter.value];
@@ -451,7 +478,13 @@ function setupResults(batch) {
         });
         if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
         if (byId('progress')) byId('progress').value = state.matched;
-        if (complete) {
+        if (complete && inbound) {
+            complete.form.elements.revision.value = state.revision;
+            byId('complete-note').textContent = state.can_complete
+                ? `写真と番号を確認し、${state.saved}台を在庫台帳に追加します。`
+                : state.pending ? '認識が終わるまでお待ちください。'
+                : state.saved ? '空欄や重複している番号を修正してください。' : '製品を撮影してください。';
+        } else if (complete) {
             byId('review-results').hidden = !state.review;
             if (dialog.open && dialog.querySelector('[name="revision"]').value !== state.revision) {
                 dialog.close();
@@ -465,7 +498,16 @@ function setupResults(batch) {
         updateBulkControls();
     }
 
-    complete?.addEventListener('click', () => {
+    if (inbound) complete?.form.addEventListener('submit', event => {
+        if (complete.disabled) {
+            event.preventDefault();
+            return;
+        }
+        submitting = true;
+        complete.disabled = true;
+    });
+
+    if (dialog) complete.addEventListener('click', () => {
         dialog.querySelector('[name="revision"]').value = state.revision;
         if (type !== 'stocktake') {
             const serials = state.photos.map(photo => {
@@ -476,7 +518,7 @@ function setupResults(batch) {
             byId('confirm-serials').replaceChildren(...serials);
         }
         byId('confirm-complete').textContent = type === 'stocktake' ? '棚卸しを完了'
-            : 'この' + state.registered + '台を' + (type === 'inbound' ? '入荷登録' : '出庫する');
+            : 'この' + state.registered + '台を出庫する';
         dialog.showModal();
     });
 
@@ -496,7 +538,7 @@ function setupResults(batch) {
         return stateRequest;
     }
 
-    bulkButton.addEventListener('click', async () => {
+    bulkButton?.addEventListener('click', async () => {
         if (filter.value !== 'review' || bulkRunning || pendingChanges || !displayedRows.length) return;
         const targets = displayedRows.map(entry => ({ entry, serial: entry.serial.value }));
 
@@ -524,7 +566,7 @@ function setupResults(batch) {
     });
     filter.addEventListener('change', () => {
         visibleCount = pageSize;
-        bulkStatus.textContent = '';
+        if (bulkStatus) bulkStatus.textContent = '';
         renderState();
     });
     for (const button of batch.querySelectorAll('[data-filter]')) {
