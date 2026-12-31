@@ -28,6 +28,7 @@
                     <a class="panel active-batch" href="{{ route('inventory.show', $batch) }}">
                         <span class="history-item">
                             <strong>{{ $batch->name }}</strong>
+                            <small>{{ $batch->product?->label() ?? '製品未設定' }}</small>
                             <small>{{ $batch->created_at->format('Y/m/d H:i') }} · {{ $batch->recognitionLabel() }}</small>
                         </span>
                         @if ($type === 'stocktake')
@@ -45,16 +46,20 @@
         @if (!$stocktake || $type === 'inbound')
             <section class="panel work-panel new-batch">
                 <h2>新しい{{ $label }}</h2>
-                @if ($type === 'stocktake')
-                    <p class="muted">会社の全在庫を照合します。作業中の入荷は次回の対象になります。</p>
+                @if ($products->isEmpty())
+                    <a href="{{ route('inventory.products') }}">製品マスタで製品を登録してください。</a>
+                @elseif ($type === 'stocktake')
+                    <p class="muted">選択した製品の在庫を照合します。作業中の入荷は次回の対象になります。</p>
                 @elseif ($type === 'inbound' && $stocktake)
                     <p class="muted">棚卸し中に入荷登録した製品は次回の棚卸し対象です。</p>
                 @endif
+                @if ($products->isNotEmpty())
                 <form method="post" action="{{ route('inventory.create') }}" class="new-batch-form">
                     @csrf
                     <input type="hidden" name="type" value="{{ $type }}">
+                    @include('inventory.product-select', ['searchProducts' => false])
                     <label>{{ $type === 'outbound' ? '出庫先' : $label.'名' }}
-                        <input name="name" required maxlength="100" value="{{ old('name', $type === 'stocktake' ? now()->format('Y年n月j日').' 棚卸し' : '') }}" placeholder="{{ $type === 'outbound' ? '取引先名など' : '製品名など' }}">
+                        <input name="name" required maxlength="100" value="{{ old('name', $type === 'stocktake' ? now()->format('Y年n月j日').' 棚卸し' : '') }}" placeholder="{{ $type === 'outbound' ? '取引先名など' : '作業名' }}">
                     </label>
                     <label>読取方式
                         <select name="recognition_method">
@@ -65,17 +70,23 @@
                     </label>
                     <button class="primary" type="submit">{{ $label }}を開始</button>
                 </form>
+                @endif
             </section>
         @endif
 
         <section class="history">
             <h2>完了した{{ $label }}</h2>
+            <form class="new-batch-form product-form" method="get" action="{{ route($type === 'stocktake' ? 'inventory.index' : 'inventory.'.$type) }}">
+                @include('inventory.product-select', ['searchProducts' => true])
+                <button type="submit">絞り込む</button>
+            </form>
             <ul class="history-list">
                 @forelse ($history as $batch)
                     <li>
                         <a class="history-row" href="{{ route('inventory.show', $batch) }}">
                             <span class="history-item">
                                 <strong>{{ $batch->name }}</strong>
+                                <small>{{ $batch->product?->label() ?? '製品未設定' }}</small>
                                 <small>{{ $batch->completed_at->format('Y/m/d H:i') }}</small>
                             </span>
                             <span class="count">

@@ -11,11 +11,16 @@ class InventoryUnit extends Model
     public $timestamps = false;
 
     protected $fillable = [
-        'serial', 'serial_key', 'active_key', 'inbound_photo_id', 'outbound_photo_id',
+        'product_id', 'serial', 'serial_key', 'active_key', 'inbound_photo_id', 'outbound_photo_id',
         'received_at', 'shipped_at', 'received_by', 'shipped_by', 'removed_by_stocktake_id',
     ];
 
     protected $casts = ['received_at' => 'datetime', 'shipped_at' => 'datetime'];
+
+    public function product(): BelongsTo
+    {
+        return $this->belongsTo(Product::class);
+    }
 
     public function inboundPhoto(): BelongsTo
     {

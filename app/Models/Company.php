@@ -19,6 +19,11 @@ class Company extends Model
         return $this->hasMany(InventoryBatch::class);
     }
 
+    public function products(): HasMany
+    {
+        return $this->hasMany(Product::class)->orderBy('name')->orderBy('model_number');
+    }
+
     public function units(): HasMany
     {
         return $this->hasMany(InventoryUnit::class);

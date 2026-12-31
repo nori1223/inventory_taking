@@ -19,13 +19,18 @@ class InventoryBatch extends Model
 
     protected $attributes = ['recognition_method' => 'tesseract', 'type' => 'inbound'];
 
-    protected $fillable = ['name', 'recognition_method', 'type'];
+    protected $fillable = ['name', 'recognition_method', 'type', 'product_id'];
 
     protected $casts = ['completed_at' => 'datetime'];
 
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);
+    }
+
+    public function product(): BelongsTo
+    {
+        return $this->belongsTo(Product::class);
     }
 
     public function operator(): BelongsTo
@@ -80,7 +85,7 @@ class InventoryBatch extends Model
             return null;
         }
 
-        $units = InventoryUnit::where('company_id', $this->company_id);
+        $units = InventoryUnit::where('company_id', $this->company_id)->where('product_id', $this->product_id);
         $active = (clone $units)->where('active_key', $key)->exists();
         if ($this->type === 'inbound') {
             return $active ? 'この番号はすでに在庫中です。' : null;

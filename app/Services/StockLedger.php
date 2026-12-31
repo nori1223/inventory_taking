@@ -22,7 +22,8 @@ class StockLedger
             if ($batch->type === 'stocktake') {
                 DB::table('stocktake_targets')->insertUsing(
                     ['inventory_batch_id', 'inventory_unit_id'],
-                    $company->units()->whereNotNull('active_key')->selectRaw('? as inventory_batch_id, id', [$batch->id])
+                    $company->units()->where('product_id', $batch->product_id)->whereNotNull('active_key')
+                        ->selectRaw('? as inventory_batch_id, id', [$batch->id])
                 );
             }
 
@@ -66,9 +67,10 @@ class StockLedger
             $now = now();
             foreach ($photos as $photo) {
                 if ($batch->type === 'inbound') {
-                    $this->receive($company, $photo, $user, $now);
+                    $this->receive($company, $batch, $photo, $user, $now);
                 } elseif ($batch->type === 'outbound') {
-                    $unit = $company->units()->where('active_key', $photo->serial_key)->first();
+                    $unit = $company->units()->where('product_id', $batch->product_id)
+                        ->where('active_key', $photo->serial_key)->first();
                     if (! $unit) {
                         throw ValidationException::withMessages(['photos' => $photo->serial.' は現在在庫にありません。写真を確認してください。']);
                     }
@@ -84,13 +86,14 @@ class StockLedger
         });
     }
 
-    private function receive(Company $company, InventoryPhoto $photo, User $user, Carbon $now): void
+    private function receive(Company $company, InventoryBatch $batch, InventoryPhoto $photo, User $user, Carbon $now): void
     {
-        if ($company->units()->where('active_key', $photo->serial_key)->exists()) {
+        if ($company->units()->where('product_id', $batch->product_id)->where('active_key', $photo->serial_key)->exists()) {
             throw ValidationException::withMessages(['photos' => $photo->serial.' はすでに在庫中です。']);
         }
 
         $company->units()->create([
+            'product_id' => $batch->product_id,
             'serial' => $photo->serial, 'serial_key' => $photo->serial_key, 'active_key' => $photo->serial_key,
             'inbound_photo_id' => $photo->id, 'received_at' => $now, 'received_by' => $user->id,
         ]);
@@ -118,11 +121,11 @@ class StockLedger
             }
 
             $photo = $batch->extra()->findOrFail($id);
-            if ($company->units()->where('serial_key', $photo->serial_key)
+            if ($company->units()->where('product_id', $batch->product_id)->where('serial_key', $photo->serial_key)
                 ->where('received_at', '>=', $batch->created_at)->exists()) {
                 throw ValidationException::withMessages(['adjust' => '棚卸し開始後にこの番号の入荷記録があります。台帳を確認してください。']);
             }
-            $this->receive($company, $photo, $user, now());
+            $this->receive($company, $batch, $photo, $user, now());
         });
     }
 }

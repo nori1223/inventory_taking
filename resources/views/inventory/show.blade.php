@@ -7,6 +7,7 @@
         <div>
             <a class="back" href="{{ route($batch->listRoute()) }}"><span class="chevron" aria-hidden="true"></span>{{ $batch->label() }}一覧</a>
             <h1>{{ $batch->name }}</h1>
+            <p>{{ $batch->product?->label() ?? '製品未設定' }}</p>
             <p class="muted">{{ $batch->type === 'outbound' ? '出庫先' : $batch->label() }} · {{ $batch->recognitionLabel() }}
                 @if ($batch->completed_at)
                     · 完了 {{ $batch->completed_at->format('Y/m/d H:i') }} · {{ $batch->operator->name }}
@@ -37,6 +38,9 @@
     @endif
 
     <div class="batch-stack" id="batch" data-type="{{ $batch->type }}" data-completed="{{ (int) $state['completed'] }}" data-state="{{ route('inventory.state', ['batch' => $batch, 'ai_details' => $aiDetails ? '1' : null]) }}">
+        @if ($products !== null)
+            @include('inventory.assign-product', ['action' => route('inventory.batch.product', $batch)])
+        @endif
         @if ($batch->type === 'stocktake')
             <section class="panel progress-panel">
                 <h2>確認済み <span data-count="matched">{{ $state['matched'] }}</span> / {{ $state['targets'] }}台</h2>
@@ -58,6 +62,7 @@
             </div>
             <dialog class="panel delete-dialog" id="complete-dialog" aria-labelledby="complete-title">
                 <h2 id="complete-title">{{ $batch->label() }}の確認</h2>
+                <p>{{ $batch->product?->label() ?? '製品未設定' }}</p>
                 @if ($batch->type === 'stocktake')
                     <p>確認済み <span data-count="matched"></span>台 · 未確認 <span data-count="missing"></span>台 · 台帳にない現物 <span data-count="extra"></span>台</p>
                     <p>差異は履歴に残ります。完了後は撮影結果を変更できません。</p>

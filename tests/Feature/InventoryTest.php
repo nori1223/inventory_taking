@@ -194,14 +194,15 @@ class InventoryTest extends TestCase
 
     public function test_new_batches_default_to_tesseract_and_validate_the_selected_method(): void
     {
+        $productId = $this->company->products()->create(['name' => '製品A'])->id;
         $this->get(route('inventory.index'))->assertOk()
             ->assertSee('value="tesseract" selected', false)
             ->assertSee('value="llm"', false);
-        $this->postJson(route('inventory.create'), ['name' => '不正な方式', 'recognition_method' => 'other'])
+        $this->postJson(route('inventory.create'), ['name' => '不正な方式', 'product_id' => $productId, 'recognition_method' => 'other'])
             ->assertUnprocessable()->assertJsonValidationErrors('recognition_method');
-        $this->post(route('inventory.create'), ['name' => '標準の入荷'])->assertRedirect();
+        $this->post(route('inventory.create'), ['name' => '標準の入荷', 'product_id' => $productId])->assertRedirect();
         $this->assertSame('tesseract', InventoryBatch::sole()->recognition_method);
-        $this->post(route('inventory.create'), ['name' => 'LLMの入荷', 'recognition_method' => 'llm'])->assertRedirect();
+        $this->post(route('inventory.create'), ['name' => 'LLMの入荷', 'product_id' => $productId, 'recognition_method' => 'llm'])->assertRedirect();
         $this->assertDatabaseHas('inventory_batches', ['name' => 'LLMの入荷', 'recognition_method' => 'llm']);
     }
 
@@ -302,7 +303,8 @@ class InventoryTest extends TestCase
     {
         Bus::fake();
         Storage::fake('local');
-        $response = $this->post('/batches', ['name' => '動作確認']);
+        $product = $this->company->products()->create(['name' => '製品A']);
+        $response = $this->post('/batches', ['name' => '動作確認', 'product_id' => $product->id]);
         $batch = InventoryBatch::sole();
         $response->assertRedirect(route('inventory.show', $batch));
         $path = "/batches/{$batch->id}/photos";

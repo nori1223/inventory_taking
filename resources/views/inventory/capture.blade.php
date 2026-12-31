@@ -7,6 +7,7 @@
         <div>
             <a class="back" id="back-to-results" href="{{ route('inventory.show', $batch) }}"><span class="chevron" aria-hidden="true"></span>認識結果に戻る</a>
             <h1>シリアル番号の撮影</h1>
+            <p>{{ $batch->product?->label() ?? '製品未設定' }}</p>
             <p class="muted">{{ $batch->label() }} · {{ $batch->name }} · {{ $batch->recognitionLabel() }}</p>
         </div>
     </div>

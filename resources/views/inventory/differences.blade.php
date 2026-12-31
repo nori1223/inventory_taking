@@ -8,6 +8,7 @@
         <div>
             <a class="back" href="{{ route('inventory.show', $batch) }}">{{ $batch->name }}に戻る</a>
             <h1>{{ $missing ? '台帳にある未確認品' : '台帳にない現物' }} {{ $records->total() }}台</h1>
+            <p>{{ $batch->product?->label() ?? '製品未設定' }}</p>
         </div>
     </div>
     <section class="panel timeline">

@@ -33,7 +33,7 @@
                 }
             @endphp
             <nav class="wrap main-nav" aria-label="メインメニュー">
-                @foreach (['index' => '棚卸し', 'ledger' => '在庫台帳', 'inbound' => '入荷', 'outbound' => '出庫'] as $key => $text)
+                @foreach (['index' => '棚卸し', 'ledger' => '在庫台帳', 'inbound' => '入荷', 'outbound' => '出庫', 'products' => '製品マスタ'] as $key => $text)
                     <a href="{{ route('inventory.'.$key) }}" @if($current === 'inventory.'.$key) aria-current="page" @endif>{{ $text }}</a>
                 @endforeach
             </nav>

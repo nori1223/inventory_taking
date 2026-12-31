@@ -137,12 +137,18 @@ h2 {
 
 .new-batch-form {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto auto;
     align-items: end;
     gap: .65rem;
 }
 
 .new-batch-form button { min-width: 10rem; }
+.new-batch-form.product-form { grid-template-columns: minmax(0, 1fr) auto; }
+.history .product-form, .product-row form { margin-block: .8rem; }
+.product-row { border-top: 1px solid var(--line); padding-block: .85rem; }
+.product-row summary { cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: .75rem; overflow-wrap: anywhere; }
+.product-row summary span:last-child { color: var(--orange); }
+.ledger-product { display: block; font-weight: 400; }
 .new-batch-form .error { grid-column: 1 / -1; }
 .new-batch-form button, .new-batch-form input, .new-batch-form select { min-height: 3.2rem; }
 
@@ -540,7 +546,7 @@ button.danger { color: var(--error); }
 
 .site-header .main-nav {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: .25rem;
     padding-top: .25rem;
 }
@@ -618,10 +624,11 @@ progress { width: 100%; height: .85rem; accent-color: var(--success); }
 @media (max-width: 520px) {
     .active-batch { grid-template-columns: minmax(0, 1fr); }
     .active-batch .button { grid-column: 1; grid-row: auto; }
-    .main-nav a { font-size: .9rem; }
+    .site-header .main-nav { display: flex; column-gap: .25rem; }
+    .main-nav a { flex: 1 0 auto; font-size: .85rem; padding-inline: 0; white-space: nowrap; }
     .history-row .count { white-space: normal; }
     .timeline small { margin-left: 0; width: 100%; }
-    .new-batch-form, .history-list { grid-template-columns: minmax(0, 1fr); }
+    .new-batch-form, .new-batch-form.product-form, .history-list { grid-template-columns: minmax(0, 1fr); }
     .new-batch-form button { min-width: 0; }
 
     .history-row {

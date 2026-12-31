@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\RecognizeInventoryPhoto;
+use App\Models\Company;
 use App\Models\InventoryBatch;
 use App\Models\InventoryPhoto;
 use App\Services\StockLedger;
@@ -21,7 +22,9 @@ class InventoryController extends Controller
     public function index(Request $request, string $type)
     {
         $company = $request->user()->company;
-        $query = $company->inventoryBatches()->where('type', $type)
+        $products = $company->products()->get();
+        $filter = $request->query('product_id');
+        $query = $company->inventoryBatches()->where('type', $type)->with('product')
             ->withCount(['photos as registered_count' => fn ($query) => $query->where('status', 'registered')])
             ->latest('id');
         if ($type === 'stocktake') {
@@ -32,11 +35,19 @@ class InventoryController extends Controller
                     ->where('inventory_photos.status', 'registered'))]);
         }
 
+        $history = (clone $query)->whereNotNull('completed_at');
+        if ($filter !== null) {
+            abort_unless($filter === '0' || $products->contains('id', $filter), 404);
+            $history->where('product_id', $filter === '0' ? null : $filter);
+        }
+
         return view('inventory.index', [
+            'products' => $products,
+            'filter' => $filter,
             'type' => $type,
             'label' => InventoryBatch::TYPES[$type],
             'active' => (clone $query)->whereNull('completed_at')->get(),
-            'history' => $query->whereNotNull('completed_at')->paginate(15),
+            'history' => $history->paginate(15)->withQueryString(),
             'stocktake' => $company->activeStocktake(),
             'stockCount' => $company->units()->whereNotNull('active_key')->count(),
             'deleteNotice' => $request->session()->pull('inventory.batch_delete'),
@@ -46,14 +57,29 @@ class InventoryController extends Controller
     public function create(Request $request, StockLedger $ledger)
     {
         $input = $request->validate([
+            'product_id' => ['required', 'integer', Rule::exists('products', 'id')->where('company_id', $request->user()->company_id)],
             'type' => ['sometimes', 'required', Rule::in(array_keys(InventoryBatch::TYPES))],
             'name' => ['required', 'string', 'max:100'],
             'recognition_method' => ['sometimes', 'required', 'string', Rule::in(array_keys(InventoryBatch::RECOGNITION_METHODS))],
-        ]);
+        ], ['product_id.required' => '製品を選択してください。', 'product_id.exists' => '自社の製品を選択してください。']);
         $input['type'] ??= 'inbound';
         $batch = $ledger->start($request->user(), $input);
 
         return redirect()->route('inventory.show', $batch);
+    }
+
+    public function assignProduct(Request $request, InventoryBatch $batch)
+    {
+        $input = $request->validate(['product_id' => ['required', 'integer']]);
+        DB::transaction(function () use ($request, $batch, $input) {
+            $company = Company::lockForUpdate()->findOrFail($request->user()->company_id);
+            $batch = $company->inventoryBatches()->lockForUpdate()->findOrFail($batch->id);
+            $batch->assertOpen();
+            abort_unless($batch->type === 'inbound' && $batch->product_id === null, 409);
+            $batch->product()->associate($company->products()->findOrFail($input['product_id']))->save();
+        });
+
+        return back()->with('success', '入荷する製品を設定しました。');
     }
 
     public function complete(Request $request, InventoryBatch $batch, StockLedger $ledger)
@@ -90,6 +116,8 @@ class InventoryController extends Controller
     {
         return view('inventory.show', [
             'batch' => $batch,
+            'products' => $batch->type === 'inbound' && !$batch->completed_at && !$batch->product_id
+                ? $request->user()->company->products()->get() : null,
             'state' => $this->batchState($batch),
             'aiDetails' => $request->query('ai_details') === '1',
         ]);

@@ -140,6 +140,7 @@ class CompanyLoginTest extends TestCase
             ->assertHeader('Cache-Control', 'no-store, private');
         $this->post(route('inventory.create'), [
             'name' => '新規入荷',
+            'product_id' => $company->products()->create(['name' => '製品A'])->id,
             'company_id' => $otherCompany->id,
         ])->assertRedirect();
         $this->assertDatabaseHas('inventory_batches', ['name' => '新規入荷', 'company_id' => $company->id]);
