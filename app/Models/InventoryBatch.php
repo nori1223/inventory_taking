@@ -65,7 +65,7 @@ class InventoryBatch extends Model
         return match ($this->type) {
             'stocktake' => $this->stocktake_name,
             'outbound' => $this->destination,
-            'inbound' => ($this->product?->label() ?? '製品未設定').' · '.$this->created_at->format('Y/m/d H:i'),
+            'inbound' => ($this->product ? $this->product->label().' · ' : '').$this->created_at->format('Y/m/d H:i'),
         };
     }
 

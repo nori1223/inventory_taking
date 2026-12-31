@@ -26,7 +26,6 @@ Route::controller(LedgerController::class)
     ->name('inventory.')->group(function () {
         Route::get('/ledger', 'index')->name('ledger');
         Route::get('/ledger/{unit}', 'show')->whereNumber('unit')->name('unit');
-        Route::patch('/ledger/{unit}/product', 'assignProduct')->whereNumber('unit')->name('unit.product');
     });
 
 Route::controller(InventoryController::class)
@@ -36,7 +35,6 @@ Route::controller(InventoryController::class)
         Route::get('/inbound', 'index')->defaults('type', 'inbound')->name('inbound');
         Route::get('/outbound', 'index')->defaults('type', 'outbound')->name('outbound');
         Route::post('/batches', 'create')->name('create');
-        Route::patch('/batches/{batch}/product', 'assignProduct')->name('batch.product');
         Route::post('/batches/{batch}/complete', 'complete')->name('complete');
         Route::get('/batches/{batch}/differences', 'differences')->name('differences');
         Route::post('/batches/{batch}/adjust', 'adjust')->name('adjust');

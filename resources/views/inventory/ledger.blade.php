@@ -32,7 +32,7 @@
             @forelse ($units as $unit)
                 @php($last = $unit->stocktakes->first())
                 <a class="ledger-row" href="{{ route('inventory.unit', $unit) }}">
-                    <strong>{{ $unit->serial }}<small class="muted ledger-product">{{ $unit->product?->label() ?? '製品未設定' }}</small></strong>
+                    <strong>{{ $unit->serial }}<small class="muted ledger-product">{{ $unit->product?->label() }}</small></strong>
                     <span class="tag {{ $unit->shipped_at ? '' : 'registered' }}">{{ $unit->removal ? '在庫除外' : ($unit->shipped_at ? '出庫済み' : '在庫中') }}</span>
                     <span data-label="入荷日">{{ $unit->received_at->format('Y/m/d') }}</span>
                     <span data-label="最終棚卸し">{{ $last ? $last->completed_at->format('Y/m/d').' '.($last->match ? '確認済み' : '未確認') : '—' }}</span>

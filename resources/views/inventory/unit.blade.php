@@ -7,14 +7,11 @@
         <div>
             <a class="back" href="{{ route('inventory.ledger') }}">在庫台帳に戻る</a>
             <h1>{{ $unit->serial }}</h1>
-            <p class="muted">{{ $unit->product?->label() ?? '製品未設定' }}</p>
+            <p class="muted">{{ $unit->product?->label() }}</p>
         </div>
         <span class="tag {{ $history->first()->shipped_at ? '' : 'registered' }}">{{ $history->first()->removal ? '在庫除外' : ($history->first()->shipped_at ? '出庫済み' : '在庫中') }}</span>
     </div>
     <div class="home-stack">
-        @if ($products !== null)
-            @include('inventory.assign-product', ['action' => route('inventory.unit.product', $unit)])
-        @endif
         @foreach ($history as $item)
             <section class="panel timeline">
                 @if ($item->shipped_at)

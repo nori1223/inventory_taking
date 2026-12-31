@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Jobs\RecognizeInventoryPhoto;
-use App\Models\Company;
 use App\Models\InventoryBatch;
 use App\Models\InventoryPhoto;
 use App\Services\StockLedger;
@@ -37,8 +36,8 @@ class InventoryController extends Controller
 
         $history = (clone $query)->whereNotNull('completed_at');
         if ($filter !== null) {
-            abort_unless($filter === '0' || $products->contains('id', $filter), 404);
-            $history->where('product_id', $filter === '0' ? null : $filter);
+            abort_unless($products->contains('id', $filter), 404);
+            $history->where('product_id', $filter);
         }
 
         return view('inventory.index', [
@@ -67,20 +66,6 @@ class InventoryController extends Controller
         $batch = $ledger->start($request->user(), $input);
 
         return redirect()->route('inventory.show', $batch);
-    }
-
-    public function assignProduct(Request $request, InventoryBatch $batch)
-    {
-        $input = $request->validate(['product_id' => ['required', 'integer']]);
-        DB::transaction(function () use ($request, $batch, $input) {
-            $company = Company::lockForUpdate()->findOrFail($request->user()->company_id);
-            $batch = $company->inventoryBatches()->lockForUpdate()->findOrFail($batch->id);
-            $batch->assertOpen();
-            abort_unless($batch->type === 'inbound' && $batch->product_id === null, 409);
-            $batch->product()->associate($company->products()->findOrFail($input['product_id']))->save();
-        });
-
-        return back()->with('success', '入荷する製品を設定しました。');
     }
 
     public function complete(Request $request, InventoryBatch $batch, StockLedger $ledger)
@@ -117,8 +102,6 @@ class InventoryController extends Controller
     {
         return view('inventory.show', [
             'batch' => $batch,
-            'products' => $batch->type === 'inbound' && !$batch->completed_at && !$batch->product_id
-                ? $request->user()->company->products()->get() : null,
             'state' => $this->batchState($batch),
             'aiDetails' => $request->query('ai_details') === '1',
         ]);

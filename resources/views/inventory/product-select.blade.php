@@ -2,7 +2,6 @@
     <select name="product_id" @required(!$searchProducts)>
         @if ($searchProducts)
             <option value="">すべての製品</option>
-            <option value="0" @selected($filter === '0')>製品未設定</option>
         @else
             <option value="">製品を選択してください</option>
         @endif

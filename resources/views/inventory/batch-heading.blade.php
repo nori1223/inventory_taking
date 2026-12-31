@@ -1,6 +1,6 @@
 @if ($batch->type === 'inbound')
-    <strong>{{ $batch->product?->label() ?? '製品未設定' }}</strong>
+    <strong>{{ $batch->product?->label() }}</strong>
 @else
     <strong>{{ $batch->title() }}</strong>
-    <small>{{ $batch->product?->label() ?? '製品未設定' }}</small>
+    <small>{{ $batch->product?->label() }}</small>
 @endif

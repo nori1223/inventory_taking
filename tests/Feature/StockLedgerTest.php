@@ -98,25 +98,6 @@ class StockLedgerTest extends TestCase
             ->assertSee(route('inventory.show', $second))->assertDontSee(route('inventory.show', $first));
     }
 
-    public function test_legacy_inbound_and_units_can_be_assigned_without_losing_photos(): void
-    {
-        $batch = $this->company->inventoryBatches()->create([]);
-        $photo = $this->scan($batch, 'OLD-1');
-        $this->finish($batch);
-        $unit = $this->company->units()->sole();
-        $this->get(route('inventory.ledger', ['product_id' => 0]))->assertOk()->assertSee('OLD-1');
-        $this->get(route('inventory.unit', $unit))->assertSee('製品を設定');
-        $this->patch(route('inventory.unit.product', $unit), ['product_id' => $this->productId])->assertRedirect();
-        $this->assertSame($this->productId, $unit->refresh()->product_id);
-        $this->assertSame($photo->id, $unit->inbound_photo_id);
-        $open = $this->company->inventoryBatches()->create([]);
-        $this->scan($open, 'OLD-2');
-        $this->get(route('inventory.show', $open))->assertSee('製品を設定');
-        $this->patch(route('inventory.batch.product', $open), ['product_id' => $this->productId])->assertRedirect();
-        $this->finish($open);
-        $this->assertSame(2, $this->company->units()->where('product_id', $this->productId)->count());
-    }
-
     public function test_snapshot_and_manual_adjustments_preserve_the_stocktake_result(): void
     {
         $inbound = $this->start('inbound');
