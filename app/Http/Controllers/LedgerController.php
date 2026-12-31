@@ -43,7 +43,7 @@ class LedgerController extends Controller
             'products' => $products, 'filter' => $filter,
             'units' => $units, 'status' => $status, 'search' => $search,
             'stocktake' => $company->activeStocktake(),
-        ]);
+        ])->fragmentIf($request->header('X-Ledger-Results') === '1', 'results');
     }
 
     public function show(Request $request, int $unit)

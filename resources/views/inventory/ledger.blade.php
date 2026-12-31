@@ -14,7 +14,7 @@
         @if ($stocktake)
             <p class="muted">棚卸し中の入荷は次回の対象です。出庫は棚卸しの完了後に行ってください。</p>
         @endif
-        <form class="panel new-batch-form" method="get" action="{{ route('inventory.ledger') }}">
+        <form id="ledger-filters" class="panel new-batch-form ledger-filters" method="get" action="{{ route('inventory.ledger') }}">
             @include('inventory.product-select', ['searchProducts' => true])
             <label>シリアル番号<input name="serial" value="{{ $search }}" maxlength="80" autocomplete="off" placeholder="番号の一部でも検索できます"></label>
             <label>在庫状況
@@ -24,10 +24,10 @@
                     @endforeach
                 </select>
             </label>
-            <button type="submit" class="primary">検索</button>
         </form>
-        <section class="panel ledger">
-            <h2>{{ $units->total() }}件</h2>
+        @fragment('results')
+        <section id="ledger-results" class="panel ledger">
+            <h2 aria-live="polite">{{ $units->total() }}件</h2>
             <div class="ledger-row ledger-head"><span>シリアル番号</span><span>状態</span><span>入荷日</span><span>最終棚卸し</span><span>出庫日</span></div>
             @forelse ($units as $unit)
                 @php($last = $unit->stocktakes->first())
@@ -43,5 +43,7 @@
             @endforelse
             @include('inventory.pagination', ['pages' => $units])
         </section>
+        @endfragment
     </div>
+    <script src="{{ asset('ledger.js') }}?v={{ filemtime(public_path('ledger.js')) }}" defer></script>
 @endsection
