@@ -1,12 +1,12 @@
 @extends('inventory.layout')
 
-@section('title', $batch->name)
+@section('title', $batch->stocktake_name)
 
 @section('content')
     @php($missing = $difference === 'missing')
     <div class="page-heading">
         <div>
-            <a class="back" href="{{ route('inventory.show', $batch) }}">{{ $batch->name }}に戻る</a>
+            <a class="back" href="{{ route('inventory.show', $batch) }}">{{ $batch->stocktake_name }}に戻る</a>
             <h1>{{ $missing ? '台帳にある未確認品' : '台帳にない現物' }} {{ $records->total() }}台</h1>
             <p>{{ $batch->product?->label() ?? '製品未設定' }}</p>
         </div>

@@ -27,9 +27,13 @@ class StockLedgerTest extends TestCase
 
     private function start(string $type, ?int $productId = null): InventoryBatch
     {
-        $this->post(route('inventory.create'), [
-            'type' => $type, 'name' => '作業'.$type, 'product_id' => $productId ?? $this->productId,
-        ])->assertRedirect();
+        $input = ['type' => $type, 'product_id' => $productId ?? $this->productId];
+        if ($type === 'stocktake') {
+            $input['stocktake_name'] = '作業stocktake';
+        } elseif ($type === 'outbound') {
+            $input['destination'] = '作業outbound';
+        }
+        $this->post(route('inventory.create'), $input)->assertRedirect();
         return $this->company->inventoryBatches()->latest('id')->firstOrFail();
     }
 
@@ -58,9 +62,9 @@ class StockLedgerTest extends TestCase
         $this->patch(route('inventory.products.update', $other), ['name' => '他社の変更'])->assertNotFound();
         $this->get(route('inventory.products'))->assertOk()->assertSee('製品B（BX-1）')->assertDontSee('他社製品');
         foreach (['inbound', 'stocktake', 'outbound'] as $type) {
-            $this->postJson(route('inventory.create'), ['name' => '作業', 'type' => $type])
+            $this->postJson(route('inventory.create'), ['type' => $type])
                 ->assertUnprocessable()->assertJsonValidationErrors('product_id');
-            $this->postJson(route('inventory.create'), ['name' => '作業', 'type' => $type, 'product_id' => $other->id])
+            $this->postJson(route('inventory.create'), ['type' => $type, 'product_id' => $other->id])
                 ->assertUnprocessable()->assertJsonValidationErrors('product_id');
         }
     }
@@ -96,7 +100,7 @@ class StockLedgerTest extends TestCase
 
     public function test_legacy_inbound_and_units_can_be_assigned_without_losing_photos(): void
     {
-        $batch = $this->company->inventoryBatches()->create(['name' => '以前の入荷']);
+        $batch = $this->company->inventoryBatches()->create([]);
         $photo = $this->scan($batch, 'OLD-1');
         $this->finish($batch);
         $unit = $this->company->units()->sole();
@@ -105,7 +109,7 @@ class StockLedgerTest extends TestCase
         $this->patch(route('inventory.unit.product', $unit), ['product_id' => $this->productId])->assertRedirect();
         $this->assertSame($this->productId, $unit->refresh()->product_id);
         $this->assertSame($photo->id, $unit->inbound_photo_id);
-        $open = $this->company->inventoryBatches()->create(['name' => '作業中の入荷']);
+        $open = $this->company->inventoryBatches()->create([]);
         $this->scan($open, 'OLD-2');
         $this->get(route('inventory.show', $open))->assertSee('製品を設定');
         $this->patch(route('inventory.batch.product', $open), ['product_id' => $this->productId])->assertRedirect();
@@ -123,8 +127,8 @@ class StockLedgerTest extends TestCase
         $this->scan($outbound, '0001');
 
         $stocktake = $this->start('stocktake');
-        $this->postJson(route('inventory.create'), ['name' => '重複', 'type' => 'stocktake', 'product_id' => $this->productId])->assertUnprocessable();
-        $this->postJson(route('inventory.create'), ['name' => '出庫先', 'type' => 'outbound', 'product_id' => $this->productId])->assertUnprocessable();
+        $this->postJson(route('inventory.create'), ['stocktake_name' => '重複', 'type' => 'stocktake', 'product_id' => $this->productId])->assertUnprocessable();
+        $this->postJson(route('inventory.create'), ['destination' => '出庫先', 'type' => 'outbound', 'product_id' => $this->productId])->assertUnprocessable();
         $this->postJson(route('inventory.complete', $outbound))->assertUnprocessable();
 
         $new = $this->start('inbound');

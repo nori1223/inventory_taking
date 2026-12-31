@@ -59,7 +59,8 @@ class InventoryController extends Controller
         $input = $request->validate([
             'product_id' => ['required', 'integer', Rule::exists('products', 'id')->where('company_id', $request->user()->company_id)],
             'type' => ['sometimes', 'required', Rule::in(array_keys(InventoryBatch::TYPES))],
-            'name' => ['required', 'string', 'max:100'],
+            'stocktake_name' => ['exclude_unless:type,stocktake', 'required', 'string', 'max:100'],
+            'destination' => ['exclude_unless:type,outbound', 'required', 'string', 'max:100'],
             'recognition_method' => ['sometimes', 'required', 'string', Rule::in(array_keys(InventoryBatch::RECOGNITION_METHODS))],
         ], ['product_id.required' => '製品を選択してください。', 'product_id.exists' => '自社の製品を選択してください。']);
         $input['type'] ??= 'inbound';

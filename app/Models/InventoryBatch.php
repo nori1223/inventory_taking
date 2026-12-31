@@ -19,7 +19,7 @@ class InventoryBatch extends Model
 
     protected $attributes = ['recognition_method' => 'tesseract', 'type' => 'inbound'];
 
-    protected $fillable = ['name', 'recognition_method', 'type', 'product_id'];
+    protected $fillable = ['stocktake_name', 'destination', 'recognition_method', 'type', 'product_id'];
 
     protected $casts = ['completed_at' => 'datetime'];
 
@@ -58,6 +58,15 @@ class InventoryBatch extends Model
     public function label(): string
     {
         return self::TYPES[$this->type];
+    }
+
+    public function title(): string
+    {
+        return match ($this->type) {
+            'stocktake' => $this->stocktake_name,
+            'outbound' => $this->destination,
+            'inbound' => ($this->product?->label() ?? '製品未設定').' · '.$this->created_at->format('Y/m/d H:i'),
+        };
     }
 
     public function listRoute(): string

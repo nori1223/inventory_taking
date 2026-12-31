@@ -36,7 +36,7 @@ class InventoryTest extends TestCase
 
     public function test_results_and_capture_have_separate_pages_for_the_same_batch(): void
     {
-        $batch = $this->company->inventoryBatches()->create(['name' => '動作確認']);
+        $batch = $this->company->inventoryBatches()->create([]);
         $results = route('inventory.show', $batch);
         $capture = route('inventory.capture', $batch);
 
@@ -57,8 +57,8 @@ class InventoryTest extends TestCase
     public function test_deleting_an_inventory_batch_removes_its_photos_and_serials(): void
     {
         $disk = Storage::fake('local');
-        $batch = $this->company->inventoryBatches()->create(['name' => '削除対象の入荷']);
-        $otherBatch = $this->company->inventoryBatches()->create(['name' => '別の入荷']);
+        $batch = $this->company->inventoryBatches()->create([]);
+        $otherBatch = $this->company->inventoryBatches()->create([]);
         $registered = $batch->photos()->create([
             'capture_id' => (string) Str::uuid(),
             'path' => "inventory/{$batch->id}/registered.png",
@@ -86,7 +86,7 @@ class InventoryTest extends TestCase
         $this->getJson(route('inventory.state', $batch))->assertNotFound();
         $this->get(route('inventory.inbound'))->assertOk()
             ->assertSee('入荷情報を削除しました。')
-            ->assertSee($otherBatch->name)->assertDontSee($batch->name);
+            ->assertSee(route('inventory.show', $otherBatch))->assertDontSee(route('inventory.show', $batch));
         $this->get(route('inventory.inbound'))->assertOk()->assertDontSee('入荷情報を削除しました。');
         $this->get(route('inventory.show', $batch))->assertNotFound();
         $this->assertModelMissing($batch);
@@ -104,7 +104,7 @@ class InventoryTest extends TestCase
     public function test_recognition_can_finish_when_its_photo_is_deleted_during_processing(): void
     {
         $disk = Storage::fake('local');
-        $batch = $this->company->inventoryBatches()->create(['name' => '認識中の入荷']);
+        $batch = $this->company->inventoryBatches()->create([]);
         $photo = $batch->photos()->create([
             'capture_id' => (string) Str::uuid(),
             'path' => "inventory/{$batch->id}/pending.png",
@@ -126,7 +126,7 @@ class InventoryTest extends TestCase
     public function test_new_inventory_timestamps_are_saved_in_japan_time(): void
     {
         $this->travelTo(Carbon::parse('2026-12-02 00:10:00', 'UTC'), function (): void {
-            $batch = $this->company->inventoryBatches()->create(['name' => '新しい入荷']);
+            $batch = $this->company->inventoryBatches()->create([]);
             $photo = $batch->photos()->create(['capture_id' => (string) Str::uuid(), 'path' => 'label.png']);
 
             foreach ([$batch, $photo] as $record) {
@@ -141,8 +141,8 @@ class InventoryTest extends TestCase
 
     public function test_capture_shows_batch_counts_and_can_refresh_them_after_recognition(): void
     {
-        $batch = $this->company->inventoryBatches()->create(['name' => '動作確認']);
-        $otherBatch = $this->company->inventoryBatches()->create(['name' => '別の入荷']);
+        $batch = $this->company->inventoryBatches()->create([]);
+        $otherBatch = $this->company->inventoryBatches()->create([]);
         $otherBatch->photos()->create(['capture_id' => (string) Str::uuid(), 'path' => 'other.png']);
         $pending = $batch->photos()->create(['capture_id' => (string) Str::uuid(), 'path' => 'pending.png']);
         $batch->photos()->create(['capture_id' => (string) Str::uuid(), 'path' => 'review.png', 'status' => 'review']);
@@ -166,7 +166,7 @@ class InventoryTest extends TestCase
     public function test_review_message_is_hidden_for_existing_and_new_clear_results(): void
     {
         config(['inventory.auto_register' => false]);
-        $batch = $this->company->inventoryBatches()->create(['name' => '動作確認']);
+        $batch = $this->company->inventoryBatches()->create([]);
         $existing = $batch->photos()->create([
             'capture_id' => (string) Str::uuid(),
             'path' => 'old.png',
@@ -198,12 +198,17 @@ class InventoryTest extends TestCase
         $this->get(route('inventory.index'))->assertOk()
             ->assertSee('value="tesseract" selected', false)
             ->assertSee('value="llm"', false);
-        $this->postJson(route('inventory.create'), ['name' => '不正な方式', 'product_id' => $productId, 'recognition_method' => 'other'])
+        $this->postJson(route('inventory.create'), ['product_id' => $productId, 'recognition_method' => 'other'])
             ->assertUnprocessable()->assertJsonValidationErrors('recognition_method');
-        $this->post(route('inventory.create'), ['name' => '標準の入荷', 'product_id' => $productId])->assertRedirect();
-        $this->assertSame('tesseract', InventoryBatch::sole()->recognition_method);
-        $this->post(route('inventory.create'), ['name' => 'LLMの入荷', 'product_id' => $productId, 'recognition_method' => 'llm'])->assertRedirect();
-        $this->assertDatabaseHas('inventory_batches', ['name' => 'LLMの入荷', 'recognition_method' => 'llm']);
+        $this->get(route('inventory.inbound'))->assertOk()->assertDontSee('name="name"', false);
+        $this->post(route('inventory.create'), ['type' => 'inbound', 'product_id' => $productId])->assertRedirect();
+        $batch = InventoryBatch::sole();
+        $this->assertSame('tesseract', $batch->recognition_method);
+        $this->get(route('inventory.inbound'))->assertSee('<strong>製品A</strong>', false)
+            ->assertSee($batch->created_at->format('Y/m/d H:i'));
+        $this->get(route('inventory.show', $batch))->assertSee('製品A · '.$batch->created_at->format('Y/m/d H:i'));
+        $this->post(route('inventory.create'), ['product_id' => $productId, 'recognition_method' => 'llm'])->assertRedirect();
+        $this->assertDatabaseHas('inventory_batches', ['product_id' => $productId, 'recognition_method' => 'llm']);
     }
 
     public function test_tesseract_upload_and_retry_use_only_the_local_bridge(): void
@@ -217,7 +222,7 @@ class InventoryTest extends TestCase
             'duration_ms' => 800,
         ];
         Process::fake(['*' => Process::result(output: json_encode($response))]);
-        $batch = $this->company->inventoryBatches()->create(['name' => '動作確認']);
+        $batch = $this->company->inventoryBatches()->create([]);
         $this->post(route('inventory.upload', $batch), [
             'capture_id' => (string) Str::uuid(),
             'image' => UploadedFile::fake()->image('label.png'),
@@ -304,7 +309,7 @@ class InventoryTest extends TestCase
         Bus::fake();
         Storage::fake('local');
         $product = $this->company->products()->create(['name' => '製品A']);
-        $response = $this->post('/batches', ['name' => '動作確認', 'product_id' => $product->id]);
+        $response = $this->post('/batches', ['product_id' => $product->id]);
         $batch = InventoryBatch::sole();
         $response->assertRedirect(route('inventory.show', $batch));
         $path = "/batches/{$batch->id}/photos";
@@ -358,7 +363,7 @@ class InventoryTest extends TestCase
             ]),
         ]);
 
-        $batch = $this->company->inventoryBatches()->create(['name' => '動作確認', 'recognition_method' => 'llm']);
+        $batch = $this->company->inventoryBatches()->create(['recognition_method' => 'llm']);
         $image = UploadedFile::fake()->image('label.png');
         $this->post(route('inventory.upload', $batch), [
             'capture_id' => (string) Str::uuid(),
@@ -409,7 +414,7 @@ class InventoryTest extends TestCase
 
     public function test_review_registration_can_be_retried_without_overwriting_a_registered_number(): void
     {
-        $batch = $this->company->inventoryBatches()->create(['name' => '動作確認']);
+        $batch = $this->company->inventoryBatches()->create([]);
         $photo = $batch->photos()->create([
             'capture_id' => (string) Str::uuid(),
             'path' => 'label.png',
@@ -435,7 +440,7 @@ class InventoryTest extends TestCase
             'duration_ms' => 250,
         ]);
 
-        $batch = $this->company->inventoryBatches()->create(['name' => '動作確認']);
+        $batch = $this->company->inventoryBatches()->create([]);
         $path = "/batches/{$batch->id}";
         $this->getJson($path.'/state')->assertJsonPath('can_complete', false);
         $this->get($path.'/csv')->assertNotFound();

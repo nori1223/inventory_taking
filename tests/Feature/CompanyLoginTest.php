@@ -31,12 +31,12 @@ class CompanyLoginTest extends TestCase
         $this->assertSame('test-user', $user->login_id);
         $this->assertNull($user->email);
         $this->assertSame('argon2id', Hash::info($user->password)['algoName']);
-        $batch = $company->inventoryBatches()->create(['name' => '最初の入荷']);
+        $batch = $company->inventoryBatches()->create([]);
         $target = route('inventory.show', $batch);
 
         $this->get($target)->assertRedirect(route('login'));
         $this->getJson(route('inventory.state', $batch))->assertUnauthorized();
-        $this->postJson(route('inventory.create'), ['name' => '未認証の入荷'])->assertUnauthorized();
+        $this->postJson(route('inventory.create'), [])->assertUnauthorized();
         $this->deleteJson(route('inventory.destroy', $batch))->assertUnauthorized();
         $this->get(route('login'))->assertOk()->assertSee('ログインID')->assertDontSee('メールアドレス');
 
@@ -119,8 +119,8 @@ class CompanyLoginTest extends TestCase
         Storage::fake('local');
         $company = Company::create(['code' => 'first', 'name' => '自社']);
         $otherCompany = Company::create(['code' => 'second', 'name' => '別会社']);
-        $batch = $company->inventoryBatches()->create(['name' => '自社の入荷']);
-        $otherBatch = $otherCompany->inventoryBatches()->create(['name' => '別会社の入荷']);
+        $batch = $company->inventoryBatches()->create([]);
+        $otherBatch = $otherCompany->inventoryBatches()->create([]);
         $ownPhoto = $batch->photos()->create([
             'capture_id' => (string) Str::uuid(),
             'path' => 'own-label.png',
@@ -135,15 +135,14 @@ class CompanyLoginTest extends TestCase
 
         $this->actingAs(User::factory()->for($company)->create());
         $this->get(route('inventory.inbound'))->assertOk()
-            ->assertSee('自社の入荷')->assertDontSee('別会社の入荷');
+            ->assertSee(route('inventory.show', $batch))->assertDontSee(route('inventory.show', $otherBatch));
         $this->get(route('inventory.image', [$batch, $ownPhoto]))->assertOk()
             ->assertHeader('Cache-Control', 'no-store, private');
         $this->post(route('inventory.create'), [
-            'name' => '新規入荷',
             'product_id' => $company->products()->create(['name' => '製品A'])->id,
             'company_id' => $otherCompany->id,
         ])->assertRedirect();
-        $this->assertDatabaseHas('inventory_batches', ['name' => '新規入荷', 'company_id' => $company->id]);
+        $this->assertDatabaseHas('inventory_batches', ['product_id' => $company->products()->sole()->id, 'company_id' => $company->id]);
 
         foreach (['show', 'capture', 'state', 'summary'] as $action) {
             $this->get(route('inventory.'.$action, $otherBatch))->assertNotFound();

@@ -1,13 +1,15 @@
 @extends('inventory.layout')
 
-@section('title', $batch->name)
+@section('title', $batch->title())
 
 @section('content')
     <div class="page-heading">
         <div>
             <a class="back" href="{{ route($batch->listRoute()) }}"><span class="chevron" aria-hidden="true"></span>{{ $batch->label() }}一覧</a>
-            <h1>{{ $batch->name }}</h1>
-            <p>{{ $batch->product?->label() ?? '製品未設定' }}</p>
+            <h1>{{ $batch->title() }}</h1>
+            @if ($batch->type !== 'inbound')
+                <p>{{ $batch->product?->label() ?? '製品未設定' }}</p>
+            @endif
             <p class="muted">{{ $batch->type === 'outbound' ? '出庫先' : $batch->label() }} · {{ $batch->recognitionLabel() }}
                 @if ($batch->completed_at)
                     · 完了 {{ $batch->completed_at->format('Y/m/d H:i') }} · {{ $batch->operator->name }}
@@ -27,7 +29,7 @@
     @if (!$batch->completed_at)
     <dialog class="panel delete-dialog" id="delete-batch-dialog" aria-labelledby="delete-batch-title" aria-describedby="delete-batch-description">
         <h2 id="delete-batch-title">{{ $batch->label() }}を削除しますか？</h2>
-        <p id="delete-batch-description">「{{ $batch->name }}」の作業記録と写真・シリアル番号を削除します。</p>
+        <p id="delete-batch-description">「{{ $batch->title() }}」の作業記録と写真・シリアル番号を削除します。</p>
         <form method="post" action="{{ route('inventory.destroy', $batch) }}" class="actions">
             @csrf
             @method('DELETE')
@@ -67,7 +69,9 @@
                     <p>確認済み <span data-count="matched"></span>台 · 未確認 <span data-count="missing"></span>台 · 台帳にない現物 <span data-count="extra"></span>台</p>
                     <p>差異は履歴に残ります。完了後は撮影結果を変更できません。</p>
                 @else
-                    <p>{{ $batch->type === 'outbound' ? '出庫先 ' : '' }}{{ $batch->name }}</p>
+                    @if ($batch->type === 'outbound')
+                        <p>出庫先 {{ $batch->destination }}</p>
+                    @endif
                     <ol id="confirm-serials"></ol>
                 @endif
                 <form class="actions" method="post" action="{{ route('inventory.complete', $batch) }}">

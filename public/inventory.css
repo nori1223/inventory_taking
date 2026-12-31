@@ -145,7 +145,7 @@ h2 {
 .new-batch-form button { min-width: 10rem; }
 .new-batch-form.product-form { grid-template-columns: minmax(0, 1fr) auto; }
 @media (min-width: 701px) {
-    .new-batch-form.ledger-filters { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
+    .new-batch-form.inbound-form, .new-batch-form.ledger-filters { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
 }
 .history .product-form, .product-row form { margin-block: .8rem; }
 .product-row { border-top: 1px solid var(--line); padding-block: .85rem; }

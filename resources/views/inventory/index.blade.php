@@ -27,8 +27,7 @@
                 @foreach ($active as $batch)
                     <a class="panel active-batch" href="{{ route('inventory.show', $batch) }}">
                         <span class="history-item">
-                            <strong>{{ $batch->name }}</strong>
-                            <small>{{ $batch->product?->label() ?? '製品未設定' }}</small>
+                            @include('inventory.batch-heading')
                             <small>{{ $batch->created_at->format('Y/m/d H:i') }} · {{ $batch->recognitionLabel() }}</small>
                         </span>
                         @if ($type === 'stocktake')
@@ -54,13 +53,19 @@
                     <p class="muted">棚卸し中に入荷登録した製品は次回の棚卸し対象です。</p>
                 @endif
                 @if ($products->isNotEmpty())
-                <form method="post" action="{{ route('inventory.create') }}" class="new-batch-form">
+                <form method="post" action="{{ route('inventory.create') }}" class="new-batch-form {{ $type === 'inbound' ? 'inbound-form' : '' }}">
                     @csrf
                     <input type="hidden" name="type" value="{{ $type }}">
                     @include('inventory.product-select', ['searchProducts' => false])
-                    <label>{{ $type === 'outbound' ? '出庫先' : $label.'名' }}
-                        <input name="name" required maxlength="100" value="{{ old('name', $type === 'stocktake' ? now()->format('Y年n月j日').' 棚卸し' : '') }}" placeholder="{{ $type === 'outbound' ? '取引先名など' : '作業名' }}">
-                    </label>
+                    @if ($type === 'stocktake')
+                        <label>棚卸し名
+                            <input name="stocktake_name" required maxlength="100" value="{{ old('stocktake_name', now()->format('Y年n月j日').' 棚卸し') }}">
+                        </label>
+                    @elseif ($type === 'outbound')
+                        <label>出庫先
+                            <input name="destination" required maxlength="100" value="{{ old('destination') }}" placeholder="取引先名など">
+                        </label>
+                    @endif
                     <label>読取方式
                         <select name="recognition_method">
                             @foreach (\App\Models\InventoryBatch::RECOGNITION_METHODS as $method => $text)
@@ -85,8 +90,7 @@
                     <li>
                         <a class="history-row" href="{{ route('inventory.show', $batch) }}">
                             <span class="history-item">
-                                <strong>{{ $batch->name }}</strong>
-                                <small>{{ $batch->product?->label() ?? '製品未設定' }}</small>
+                                @include('inventory.batch-heading')
                                 <small>{{ $batch->completed_at->format('Y/m/d H:i') }}</small>
                             </span>
                             <span class="count">
