@@ -97,7 +97,6 @@
                             <option value="matched">確認済み</option>
                             <option value="extra">台帳にない現物</option>
                         @elseif ($batch->type === 'inbound')
-                            @if (!$batch->completed_at)<option value="registered">入荷予定</option>@endif
                             <option value="received">入荷済み</option>
                         @else
                             <option value="registered">出庫候補</option>

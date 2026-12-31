@@ -280,9 +280,10 @@ class InventoryController extends Controller
 
         $latest = $batch->photos()->withExists('receivedUnit')->whereIn('status', ['registered', 'review'])->latest('updated_at')->latest('id')->first();
 
+        $received = $batch->type === 'inbound' ? $batch->receivedPhotos()->count() : null;
+
         return [
-            ...$this->summaryCounts($counts),
-            'received' => $batch->type === 'inbound' ? $batch->receivedPhotos()->count() : 0,
+            ...$this->summaryCounts($counts, $received),
             'latest' => $latest ? [
                 'received' => (bool) $latest->received_unit_exists,
                 'serial' => $latest->serial ?? $latest->candidate,
@@ -292,12 +293,16 @@ class InventoryController extends Controller
         ];
     }
 
-    private function summaryCounts(Collection $counts): array
+    private function summaryCounts(Collection $counts, ?int $received): array
     {
+        $saved = (int) $counts->sum();
+        $pending = (int) $counts->get('pending', 0);
+
         return [
-            'saved' => (int) $counts->sum(),
-            'pending' => (int) $counts->get('pending', 0),
-            'review' => (int) $counts->get('review', 0),
+            'saved' => $saved,
+            'pending' => $pending,
+            'review' => $received === null ? (int) $counts->get('review', 0) : $saved - $pending - $received,
+            'received' => $received ?? 0,
             'registered' => (int) $counts->get('registered', 0),
         ];
     }
@@ -305,13 +310,13 @@ class InventoryController extends Controller
     private function batchState(InventoryBatch $batch, bool $aiDetails = false): array
     {
         $photos = $batch->photos()->withExists('receivedUnit')->latest('id')->get();
-        $summary = $this->summaryCounts($photos->countBy('status'));
+        $received = $batch->type === 'inbound' ? $photos->where('received_unit_exists', true)->count() : null;
+        $summary = $this->summaryCounts($photos->countBy('status'), $received);
         $targets = $batch->type === 'stocktake' ? $batch->targets()->pluck('serial_key')->flip() : null;
         $matched = $targets ? $photos->where('status', 'registered')->filter(fn ($photo) => $targets->has($photo->serial_key))->count() : 0;
         $blocked = $batch->type === 'outbound' && $batch->company->activeStocktake();
         $ready = $summary['registered'] === $summary['saved'];
         if ($batch->type === 'inbound') {
-            $summary['received'] = $photos->where('received_unit_exists', true)->count();
             $remaining = $photos->where('received_unit_exists', false);
             $serials = $remaining->map->inboundSerial();
             $ready = $remaining->isNotEmpty() && ! $serials->containsStrict(null)

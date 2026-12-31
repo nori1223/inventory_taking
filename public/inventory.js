@@ -72,8 +72,8 @@ function setupCapture(capture) {
                 renderCounts(capture, counts);
                 const latest = counts.latest;
                 if (latest) {
-                    const status = latest.received ? '入荷済み' : latest.status !== 'registered' ? '要確認'
-                        : capture.dataset.type === 'inbound' ? '入荷予定' : '登録済み';
+                    const status = latest.received ? '入荷済み'
+                        : capture.dataset.type === 'inbound' || latest.status !== 'registered' ? '要確認' : '登録済み';
                     byId('latest-result').textContent = ['直近の読取結果', latest.serial, status, latest.reason].filter(Boolean).join(' · ');
                 }
             }
@@ -253,7 +253,7 @@ function setupResults(batch) {
     const type = batch.dataset.type;
     const completed = batch.dataset.completed === '1';
     const inbound = type === 'inbound';
-    const readyLabel = inbound ? '入荷予定' : type === 'outbound' ? '出庫候補' : '登録済み';
+    const readyLabel = type === 'outbound' ? '出庫候補' : '登録済み';
     const list = byId('results');
     const preview = byId('photo-preview');
     const toolbar = byId('results-toolbar');
@@ -407,6 +407,11 @@ function setupResults(batch) {
         return entry;
     }
 
+    function displayStatus(photo) {
+        if (inbound) return photo.received ? 'received' : 'review';
+        return photo.status;
+    }
+
     function updateRow(entry, photo) {
         const { row, serial } = entry;
         const statusChanged = entry.photo?.status !== photo.status;
@@ -417,7 +422,8 @@ function setupResults(batch) {
         entry.photo = photo;
 
         const tag = row.querySelector('.tag');
-        tag.textContent = photo.received ? '入荷済み' : !registered ? '要確認' : photo.match === 'matched' ? '確認済み'
+        const status = displayStatus(photo);
+        tag.textContent = status === 'received' ? '入荷済み' : status === 'review' ? '要確認' : photo.match === 'matched' ? '確認済み'
             : photo.match === 'extra' ? '台帳にない現物' : readyLabel;
         if (completed || photo.received) {
             serial.readOnly = true;
@@ -425,7 +431,7 @@ function setupResults(batch) {
             serial.removeAttribute('aria-invalid');
             for (const button of entry.form.querySelectorAll('button')) button.hidden = true;
         }
-        tag.classList.toggle('registered', registered);
+        tag.classList.toggle('registered', status !== 'review');
         row.querySelector('small').textContent = photo.recognition_ms === null ? '' : `${(photo.recognition_ms / 1000).toFixed(1)} 秒`;
         const cost = row.querySelector('.recognition-cost');
         if (cost) {
@@ -456,8 +462,7 @@ function setupResults(batch) {
             return;
         }
         const matching = state.photos.filter(photo => {
-            const status = photo.received ? 'received' : photo.status;
-            return filter.value === 'all' || status === filter.value || photo.match === filter.value;
+            return filter.value === 'all' || displayStatus(photo) === filter.value || photo.match === filter.value;
         });
         const photos = matching.filter((photo, index) => index < visibleCount || hasUnfinishedEdit(rows.get(photo.id)));
         empty.hidden = photos.length > 0;

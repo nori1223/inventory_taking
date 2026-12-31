@@ -158,12 +158,12 @@ class InventoryTest extends TestCase
             ->assertSee('data-summary="'.$url.'"', false)
             ->assertSee('data-count="saved">3<', false)
             ->assertSee('data-count="pending">1<', false)
-            ->assertSee('data-count="review">1<', false)
+            ->assertSee('data-count="review">2<', false)
             ->assertSee('data-count="received">0<', false);
 
         $pending->update(['status' => 'review']);
         $this->getJson($url)->assertOk()
-            ->assertJson(['saved' => 3, 'pending' => 0, 'review' => 2, 'registered' => 1]);
+            ->assertJson(['saved' => 3, 'pending' => 0, 'review' => 3, 'registered' => 1]);
     }
 
     public function test_inbound_accepts_recognized_numbers_together_and_saves_corrections_before_receipt(): void
@@ -188,9 +188,11 @@ class InventoryTest extends TestCase
         $this->assertSame('SN-123', $photo->refresh()->serial);
         $this->get(route('inventory.show', $batch))->assertOk()
             ->assertSee('入荷する')
+            ->assertDontSee('入荷予定')
             ->assertDontSee('まとめて登録')
             ->assertDontSee('>登録</button>', false);
         $state = $this->getJson(route('inventory.state', $batch))->assertOk()
+            ->assertJsonPath('review', 2)
             ->assertJsonPath('can_complete', true)
             ->assertJsonMissing(['reason' => $existing->reason]);
         $this->getJson(route('inventory.state', ['batch' => $batch, 'ai_details' => '1']))->assertOk()
