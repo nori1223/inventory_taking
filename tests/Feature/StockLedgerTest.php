@@ -51,6 +51,52 @@ class StockLedgerTest extends TestCase
             ->assertRedirect(route('inventory.show', $batch));
     }
 
+    public function test_single_receipt_is_immediate_and_bulk_receipt_only_adds_remaining_units(): void
+    {
+        $batch = $this->start('inbound');
+        $first = $this->scan($batch, 'A-1');
+        $second = $batch->photos()->create(['capture_id' => Str::uuid(), 'path' => 'label.png']);
+        $url = route('inventory.receive', [$batch, $first]);
+        $this->postJson($url, ['serial' => 'OLD'])->assertConflict();
+        $this->postJson($url, ['serial' => 'A-1'])->assertNoContent();
+        $this->postJson($url, ['serial' => 'A-1'])->assertNoContent();
+        $this->assertSame(['A-1'], $this->company->units()->pluck('serial')->all());
+        $this->getJson(route('inventory.state', $batch))->assertJson([
+            'received' => 1, 'pending' => 1, 'completed' => false, 'can_complete' => false,
+            'photos' => [['received' => true, 'receive' => null]],
+        ]);
+        $this->get(route('inventory.inbound'))->assertSee('入荷済み 1 / 2台');
+        $this->patchJson(route('inventory.register', [$batch, $first]), ['serial' => 'A-3'])->assertConflict();
+        $this->deleteJson(route('inventory.remove', [$batch, $first]))->assertConflict();
+        $this->deleteJson(route('inventory.destroy', $batch))->assertConflict();
+
+        $second->update(['status' => 'review', 'candidate' => 'A-2']);
+        $this->finish($batch);
+        $this->assertSame(['A-1', 'A-2'], $this->company->units()->orderBy('id')->pluck('serial')->all());
+        $this->assertNotNull($batch->refresh()->completed_at);
+    }
+
+    public function test_receiving_the_last_candidate_completes_the_batch_and_rejects_duplicate_stock(): void
+    {
+        $batch = $this->start('inbound');
+        $first = $this->scan($batch, 'A-1');
+        $last = $batch->photos()->create([
+            'capture_id' => Str::uuid(), 'path' => 'label.png', 'status' => 'review', 'candidate' => 'A-2',
+        ]);
+        $this->postJson(route('inventory.receive', [$batch, $first]), ['serial' => 'A-1'])->assertNoContent();
+        $this->postJson(route('inventory.receive', [$batch, $last]), ['serial' => 'A-2'])->assertNoContent();
+        $this->getJson(route('inventory.state', $batch))->assertJson(['completed' => true, 'received' => 2]);
+        $this->assertSame('A-2', $last->refresh()->serial);
+
+        $other = $this->start('inbound');
+        $duplicate = $other->photos()->create([
+            'capture_id' => Str::uuid(), 'path' => 'label.png', 'status' => 'review', 'candidate' => 'A-1',
+        ]);
+        $this->postJson(route('inventory.receive', [$other, $duplicate]), ['serial' => 'A-1'])->assertUnprocessable();
+        $this->assertSame('review', $duplicate->refresh()->status);
+        $this->assertSame(2, $this->company->units()->count());
+    }
+
     public function test_product_master_is_company_scoped_and_required_for_new_work(): void
     {
         $other = Company::create(['name' => '他社', 'code' => 'other'])->products()->create(['name' => '他社製品']);

@@ -26,6 +26,9 @@ class InventoryController extends Controller
         $query = $company->inventoryBatches()->where('type', $type)->with('product')
             ->withCount(['photos as registered_count' => fn ($query) => $query->where('status', 'registered')])
             ->latest('id');
+        if ($type === 'inbound') {
+            $query->withCount(['photos', 'receivedPhotos']);
+        }
         if ($type === 'stocktake') {
             $query->withCount(['targets', 'targets as matched_count' => fn ($targets) => $targets
                 ->whereExists(fn ($photos) => $photos->from('inventory_photos')
@@ -66,6 +69,14 @@ class InventoryController extends Controller
         $batch = $ledger->start($request->user(), $input);
 
         return redirect()->route('inventory.show', $batch);
+    }
+
+    public function receive(Request $request, InventoryBatch $batch, InventoryPhoto $photo, StockLedger $ledger)
+    {
+        $input = $request->validate(['serial' => ['required', 'string', 'regex:'.InventoryPhoto::SERIAL_PATTERN]]);
+        $ledger->receiveOne($request->user(), $batch, $photo, $input['serial']);
+
+        return response()->noContent();
     }
 
     public function complete(Request $request, InventoryBatch $batch, StockLedger $ledger)
@@ -112,6 +123,7 @@ class InventoryController extends Controller
         $paths = DB::transaction(function () use ($batch) {
             $batch = InventoryBatch::lockForUpdate()->findOrFail($batch->id);
             $batch->assertOpen();
+            abort_if($batch->receivedPhotos()->exists(), 409, '入荷済みの製品があるため、この作業は削除できません。');
             $paths = $batch->photos()->pluck('path')->all();
             $batch->delete();
 
@@ -203,6 +215,7 @@ class InventoryController extends Controller
             $batch = InventoryBatch::lockForUpdate()->findOrFail($batch->id);
             $batch->assertOpen();
             $photo = $batch->photos()->findOrFail($photo->id);
+            abort_if($photo->receivedUnit()->exists(), 409, '入荷済みの番号は変更できません。');
             abort_if($photo->status === 'pending', 409, '認識処理が終わるまでお待ちください。');
 
             if ($reviewOnly && $photo->status !== 'review') {
@@ -242,14 +255,16 @@ class InventoryController extends Controller
         return response()->noContent();
     }
 
-    public function remove(InventoryBatch $batch, InventoryPhoto $photo)
+    public function remove(Request $request, InventoryBatch $batch, InventoryPhoto $photo, StockLedger $ledger)
     {
-        $path = DB::transaction(function () use ($batch, $photo) {
+        $path = DB::transaction(function () use ($batch, $photo, $request, $ledger) {
             $batch = InventoryBatch::lockForUpdate()->findOrFail($batch->id);
             $batch->assertOpen();
             $photo = $batch->photos()->findOrFail($photo->id);
+            abort_if($photo->receivedUnit()->exists(), 409, '入荷済みの写真は削除できません。');
             abort_if($photo->status === 'pending', 409, '認識処理が終わるまでお待ちください。');
             $photo->delete();
+            $ledger->finishIfReceived($request->user(), $batch);
 
             return $photo->path;
         });
@@ -263,11 +278,13 @@ class InventoryController extends Controller
         $counts = $batch->photos()->select('status')->selectRaw('COUNT(*) AS total')
             ->groupBy('status')->pluck('total', 'status');
 
-        $latest = $batch->photos()->whereIn('status', ['registered', 'review'])->latest('updated_at')->latest('id')->first();
+        $latest = $batch->photos()->withExists('receivedUnit')->whereIn('status', ['registered', 'review'])->latest('updated_at')->latest('id')->first();
 
         return [
             ...$this->summaryCounts($counts),
+            'received' => $batch->type === 'inbound' ? $batch->receivedPhotos()->count() : 0,
             'latest' => $latest ? [
+                'received' => (bool) $latest->received_unit_exists,
                 'serial' => $latest->serial ?? $latest->candidate,
                 'status' => $latest->status,
                 'reason' => $latest->reason,
@@ -287,16 +304,18 @@ class InventoryController extends Controller
 
     private function batchState(InventoryBatch $batch, bool $aiDetails = false): array
     {
-        $photos = $batch->photos()->latest('id')->get();
+        $photos = $batch->photos()->withExists('receivedUnit')->latest('id')->get();
         $summary = $this->summaryCounts($photos->countBy('status'));
         $targets = $batch->type === 'stocktake' ? $batch->targets()->pluck('serial_key')->flip() : null;
         $matched = $targets ? $photos->where('status', 'registered')->filter(fn ($photo) => $targets->has($photo->serial_key))->count() : 0;
         $blocked = $batch->type === 'outbound' && $batch->company->activeStocktake();
         $ready = $summary['registered'] === $summary['saved'];
         if ($batch->type === 'inbound') {
-            $serials = $photos->map->inboundSerial();
-            $ready = ! $serials->containsStrict(null)
-                && $serials->uniqueStrict()->count() === $photos->count();
+            $summary['received'] = $photos->where('received_unit_exists', true)->count();
+            $remaining = $photos->where('received_unit_exists', false);
+            $serials = $remaining->map->inboundSerial();
+            $ready = $remaining->isNotEmpty() && ! $serials->containsStrict(null)
+                && $serials->uniqueStrict()->count() === $remaining->count();
         }
 
         return [
@@ -315,6 +334,9 @@ class InventoryController extends Controller
                 fn (InventoryPhoto $photo) => [
                     'id' => $photo->id,
                     'status' => $photo->status,
+                    'received' => $batch->type === 'inbound' && (bool) $photo->received_unit_exists,
+                    'receive' => $batch->type === 'inbound' && ! $photo->received_unit_exists && $photo->inboundSerial() !== null
+                        ? route('inventory.receive', [$batch, $photo]) : null,
                     'serial' => $photo->serial,
                     'match' => $targets && $photo->status === 'registered' ? ($targets->has($photo->serial_key) ? 'matched' : 'extra') : null,
                     'candidate' => $photo->candidate,

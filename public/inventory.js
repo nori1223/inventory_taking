@@ -72,7 +72,7 @@ function setupCapture(capture) {
                 renderCounts(capture, counts);
                 const latest = counts.latest;
                 if (latest) {
-                    const status = latest.status !== 'registered' ? '要確認'
+                    const status = latest.received ? '入荷済み' : latest.status !== 'registered' ? '要確認'
                         : capture.dataset.type === 'inbound' ? '入荷予定' : '登録済み';
                     byId('latest-result').textContent = ['直近の読取結果', latest.serial, status, latest.reason].filter(Boolean).join(' · ');
                 }
@@ -253,7 +253,7 @@ function setupResults(batch) {
     const type = batch.dataset.type;
     const completed = batch.dataset.completed === '1';
     const inbound = type === 'inbound';
-    const readyLabel = inbound ? (completed ? '入荷済み' : '入荷予定') : type === 'outbound' ? '出庫候補' : '登録済み';
+    const readyLabel = inbound ? '入荷予定' : type === 'outbound' ? '出庫候補' : '登録済み';
     const list = byId('results');
     const preview = byId('photo-preview');
     const toolbar = byId('results-toolbar');
@@ -275,6 +275,13 @@ function setupResults(batch) {
 
     function updateBulkControls() {
         const count = displayedRows.length;
+        if (inbound) {
+            for (const entry of displayedRows) {
+                const receive = entry.form.querySelector('[data-action="receive"]');
+                receive.disabled = entry.saving || submitting || !entry.photo.receive
+                    || entry.serial.value !== entry.serial.defaultValue;
+            }
+        }
         if (bulkButton) {
             bulkButton.hidden = filter.value !== 'review' || !count;
             bulkButton.disabled = !count || bulkRunning || pendingChanges > 0;
@@ -289,7 +296,7 @@ function setupResults(batch) {
     }
 
     function lockRow(entry, locked) {
-        entry.serial.readOnly = locked;
+        entry.serial.readOnly = locked || completed || Boolean(entry.photo?.received);
         for (const button of entry.form.querySelectorAll('button')) button.disabled = locked;
     }
 
@@ -370,11 +377,15 @@ function setupResults(batch) {
 
         if (inbound && !completed) {
             serial.addEventListener('blur', () => {
-                if (serial.value !== serial.defaultValue || !error.hidden) {
+                if (!entry.photo.received && (serial.value !== serial.defaultValue || serial.hasAttribute('aria-invalid'))) {
                     void changeRow(entry, () => register(entry));
                 }
             });
         }
+        row.querySelector('[data-action="receive"]')?.addEventListener('click', () => {
+            const body = new URLSearchParams({ serial: serial.value });
+            void changeRow(entry, () => mutate(entry, entry.photo.receive, 'POST', body));
+        });
         form.addEventListener('submit', event => {
             event.preventDefault();
             if (inbound) {
@@ -401,15 +412,17 @@ function setupResults(batch) {
         const statusChanged = entry.photo?.status !== photo.status;
         const registered = photo.status === 'registered';
         const nextSerial = photo.serial ?? photo.candidate ?? '';
-        if (statusChanged || serial.value === serial.defaultValue) serial.value = nextSerial;
+        if (photo.received || statusChanged || serial.value === serial.defaultValue) serial.value = nextSerial;
         serial.defaultValue = nextSerial;
         entry.photo = photo;
 
         const tag = row.querySelector('.tag');
-        tag.textContent = !registered ? '要確認' : photo.match === 'matched' ? '確認済み'
+        tag.textContent = photo.received ? '入荷済み' : !registered ? '要確認' : photo.match === 'matched' ? '確認済み'
             : photo.match === 'extra' ? '台帳にない現物' : readyLabel;
-        if (completed) {
+        if (completed || photo.received) {
             serial.readOnly = true;
+            message(entry.error, '');
+            serial.removeAttribute('aria-invalid');
             for (const button of entry.form.querySelectorAll('button')) button.hidden = true;
         }
         tag.classList.toggle('registered', registered);
@@ -426,7 +439,9 @@ function setupResults(batch) {
             submit.textContent = registered ? '変更を保存' : '登録';
             submit.classList.toggle('primary', !registered);
         }
-        row.querySelector('[data-action="retry"]').hidden = registered;
+        row.querySelector('[data-action="retry"]').hidden = completed || registered;
+        const receive = row.querySelector('[data-action="receive"]');
+        if (receive) receive.hidden = completed || photo.received;
     }
 
     function hasUnfinishedEdit(entry) {
@@ -440,13 +455,17 @@ function setupResults(batch) {
             window.location.reload();
             return;
         }
-        const matching = state.photos.filter(photo => filter.value === 'all' || photo.status === filter.value || photo.match === filter.value);
+        const matching = state.photos.filter(photo => {
+            const status = photo.received ? 'received' : photo.status;
+            return filter.value === 'all' || status === filter.value || photo.match === filter.value;
+        });
         const photos = matching.filter((photo, index) => index < visibleCount || hasUnfinishedEdit(rows.get(photo.id)));
         empty.hidden = photos.length > 0;
         empty.textContent = {
             all: '認識が終わった写真がここに表示されます。',
             review: '要確認の結果はありません。',
             registered: readyLabel + 'の結果はありません。',
+            received: '入荷済みの製品はありません。',
             matched: '確認済みの製品はありません。',
             extra: '台帳にない現物はありません。',
         }[filter.value];
@@ -479,9 +498,13 @@ function setupResults(batch) {
         if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
         if (byId('progress')) byId('progress').value = state.matched;
         if (complete && inbound) {
+            byId('delete-batch').hidden = state.received > 0;
+            if (state.received) byId('delete-batch-dialog').close();
             complete.form.elements.revision.value = state.revision;
+            const remaining = state.saved - state.received;
+            complete.textContent = state.received ? '残りをまとめて入荷' : '入荷する';
             byId('complete-note').textContent = state.can_complete
-                ? `写真と番号を確認し、${state.saved}台を在庫台帳に追加します。`
+                ? `写真と番号を確認し、${remaining}台を在庫台帳に追加します。`
                 : state.pending ? '認識が終わるまでお待ちください。'
                 : state.saved ? '空欄や重複している番号を修正してください。' : '製品を撮影してください。';
         } else if (complete) {

@@ -82,7 +82,7 @@ class InventoryBatch extends Model
     public function revision(Collection $photos): string
     {
         return hash('sha256', $photos->sortBy('id')->values()->map(fn ($photo) => [
-            $photo->id, $photo->status, $photo->serial, $photo->candidate,
+            $photo->id, $photo->status, $photo->serial, $photo->candidate, (bool) $photo->received_unit_exists,
         ])->toJson());
     }
 
@@ -116,5 +116,10 @@ class InventoryBatch extends Model
     public function photos(): HasMany
     {
         return $this->hasMany(InventoryPhoto::class);
+    }
+
+    public function receivedPhotos(): HasMany
+    {
+        return $this->photos()->has('receivedUnit');
     }
 }

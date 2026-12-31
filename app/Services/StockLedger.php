@@ -41,6 +41,30 @@ class StockLedger
         throw ValidationException::withMessages(['type' => $message]);
     }
 
+    public function receiveOne(User $user, InventoryBatch $batch, InventoryPhoto $photo, string $serial): void
+    {
+        DB::transaction(function () use ($user, $batch, $photo, $serial) {
+            $company = Company::lockForUpdate()->findOrFail($user->company_id);
+            $batch = $company->inventoryBatches()->where('type', 'inbound')->lockForUpdate()->findOrFail($batch->id);
+            $photo = $batch->photos()->findOrFail($photo->id);
+            if ($photo->receivedUnit()->exists()) {
+                return;
+            }
+            $batch->assertOpen();
+            abort_unless($photo->inboundSerial() === $serial, 409, '番号が変わりました。最新の認識結果を確認してください。');
+            $this->receive($company, $batch, $photo, $user, now());
+            $this->finishIfReceived($user, $batch);
+        });
+    }
+
+    public function finishIfReceived(User $user, InventoryBatch $batch): void
+    {
+        if ($batch->type === 'inbound' && $batch->receivedPhotos()->exists()
+            && ! $batch->photos()->doesntHave('receivedUnit')->exists()) {
+            $this->finish($user, $batch, now());
+        }
+    }
+
     public function complete(User $user, InventoryBatch $batch, ?string $revision): void
     {
         DB::transaction(function () use ($user, $batch, $revision) {
@@ -53,20 +77,12 @@ class StockLedger
                 $this->checkAvailability($company, $batch->type);
             }
 
-            $photos = $batch->photos()->get();
+            $photos = $batch->photos()->withExists('receivedUnit')->get();
             if ($revision !== null && $revision !== $batch->revision($photos)) {
                 throw ValidationException::withMessages(['photos' => '撮影結果が変わりました。最新の内容を確認してください。']);
             }
-            if ($batch->type === 'inbound' && $revision !== null) {
-                foreach ($photos->where('status', 'review') as $photo) {
-                    $serial = $photo->inboundSerial();
-                    if ($serial === null || ! $photo->register($serial)) {
-                        throw ValidationException::withMessages(['photos' => '番号を確認してください。重複や空欄がある場合は修正してください。']);
-                    }
-                    $photo->save();
-                }
-            }
-            if ($photos->contains(fn ($photo) => $photo->status !== 'registered')) {
+            if (($batch->type !== 'inbound' || $revision === null)
+                && $photos->contains(fn ($photo) => $photo->status !== 'registered')) {
                 throw ValidationException::withMessages(['photos' => '認識待ち・要確認の写真をすべて処理してください。']);
             }
             if ($batch->type !== 'stocktake' && $photos->isEmpty()) {
@@ -75,7 +91,9 @@ class StockLedger
             $now = now();
             foreach ($photos as $photo) {
                 if ($batch->type === 'inbound') {
-                    $this->receive($company, $batch, $photo, $user, $now);
+                    if (! $photo->received_unit_exists) {
+                        $this->receive($company, $batch, $photo, $user, $now);
+                    }
                 } elseif ($batch->type === 'outbound') {
                     $unit = $company->units()->where('product_id', $batch->product_id)
                         ->where('active_key', $photo->serial_key)->first();
@@ -88,14 +106,26 @@ class StockLedger
                     ]);
                 }
             }
-            $batch->completed_at = $now;
-            $batch->completed_by = $user->id;
-            $batch->save();
+            $this->finish($user, $batch, $now);
         });
+    }
+
+    private function finish(User $user, InventoryBatch $batch, Carbon $now): void
+    {
+        $batch->completed_at = $now;
+        $batch->completed_by = $user->id;
+        $batch->save();
     }
 
     private function receive(Company $company, InventoryBatch $batch, InventoryPhoto $photo, User $user, Carbon $now): void
     {
+        if ($photo->status !== 'registered') {
+            $serial = $photo->inboundSerial();
+            if ($serial === null || ! $photo->register($serial)) {
+                throw ValidationException::withMessages(['photos' => '番号を確認してください。重複や空欄がある場合は修正してください。']);
+            }
+            $photo->save();
+        }
         if ($company->units()->where('product_id', $batch->product_id)->where('active_key', $photo->serial_key)->exists()) {
             throw ValidationException::withMessages(['photos' => $photo->serial.' はすでに在庫中です。']);
         }

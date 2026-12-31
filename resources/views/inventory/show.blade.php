@@ -96,8 +96,11 @@
                         @if ($batch->type === 'stocktake')
                             <option value="matched">確認済み</option>
                             <option value="extra">台帳にない現物</option>
+                        @elseif ($batch->type === 'inbound')
+                            @if (!$batch->completed_at)<option value="registered">入荷予定</option>@endif
+                            <option value="received">入荷済み</option>
                         @else
-                            <option value="registered">{{ $batch->type === 'outbound' ? '出庫候補' : ($batch->completed_at ? '入荷済み' : '入荷予定') }}</option>
+                            <option value="registered">出庫候補</option>
                         @endif
                     </select>
                 </label>
@@ -143,7 +146,9 @@
                 <p class="muted reason"></p>
                 <div class="result-controls">
                     <label class="serial-field">シリアル番号<input name="serial" type="text" required maxlength="80" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
-                    @if ($batch->type !== 'inbound')
+                    @if ($batch->type === 'inbound')
+                        <button class="primary" type="button" data-action="receive" hidden>この1台を入荷</button>
+                    @else
                         <button class="primary" type="submit">登録</button>
                     @endif
                 </div>

@@ -34,7 +34,11 @@
                             <span>確認済み <strong>{{ $batch->matched_count }} / {{ $batch->targets_count }}台</strong></span>
                             <progress value="{{ $batch->matched_count }}" max="{{ max(1, $batch->targets_count) }}" aria-label="確認済みの割合"></progress>
                         @else
-                            <span>{{ $type === 'outbound' ? '出庫候補' : ($type === 'inbound' ? '入荷予定' : '登録済み') }} {{ $batch->registered_count }}台</span>
+                            @if ($type === 'inbound')
+                                <span>入荷済み {{ $batch->received_photos_count }} / {{ $batch->photos_count }}台</span>
+                            @else
+                                <span>出庫候補 {{ $batch->registered_count }}台</span>
+                            @endif
                         @endif
                         <span class="button primary">作業を再開</span>
                     </a>
@@ -48,7 +52,7 @@
                 @if ($products->isEmpty())
                     <a href="{{ route('inventory.products') }}">製品マスタで製品を登録してください。</a>
                 @elseif ($type === 'stocktake')
-                    <p class="muted">選択した製品の在庫を照合します。作業中の入荷は次回の対象になります。</p>
+                    <p class="muted">選択した製品の在庫を照合します。棚卸し開始後に入荷した製品は次回の対象になります。</p>
                 @elseif ($type === 'inbound' && $stocktake)
                     <p class="muted">棚卸し中に入荷した製品は次回の棚卸し対象です。</p>
                 @endif

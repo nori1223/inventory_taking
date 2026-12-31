@@ -159,7 +159,7 @@ class InventoryTest extends TestCase
             ->assertSee('data-count="saved">3<', false)
             ->assertSee('data-count="pending">1<', false)
             ->assertSee('data-count="review">1<', false)
-            ->assertSee('data-count="registered">1<', false);
+            ->assertSee('data-count="received">0<', false);
 
         $pending->update(['status' => 'review']);
         $this->getJson($url)->assertOk()

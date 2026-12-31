@@ -46,6 +46,7 @@ Route::controller(InventoryController::class)
         Route::post('/batches/{batch}/photos', 'upload')->name('upload');
         Route::get('/batches/{batch}/photos/{photo}', 'image')->name('image');
         Route::patch('/batches/{batch}/photos/{photo}', 'register')->name('register');
+        Route::post('/batches/{batch}/photos/{photo}/receive', 'receive')->name('receive');
         Route::post('/batches/{batch}/photos/{photo}/retry', 'retry')->name('retry');
         Route::delete('/batches/{batch}/photos/{photo}', 'remove')->name('remove');
     });
