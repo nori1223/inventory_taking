@@ -39,7 +39,7 @@ class LedgerController extends Controller
         return view('inventory.ledger', [
             'products' => $products, 'filter' => $filter,
             'units' => $units, 'status' => $status, 'search' => $search,
-            'stocktake' => $company->activeStocktake(),
+            'hasStocktakes' => $company->activeStocktakes()->exists(),
         ])->fragmentIf($request->header('X-Ledger-Results') === '1', 'results');
     }
 

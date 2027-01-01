@@ -128,7 +128,14 @@ class StockLedgerTest extends TestCase
         $this->get(route('inventory.products'))->assertSee('在庫 2台')->assertSee('在庫 1台');
         $this->get(route('inventory.ledger', ['product_id' => $other->id]))->assertOk()
             ->assertSee('1件')->assertSee('SAME-1')->assertDontSee('ONLY-A');
+        $countA = $this->start('stocktake');
+        $this->get(route('inventory.outbound'))->assertOk()
+            ->assertSee('製品A（棚卸し中）')->assertSee('出庫を開始');
+        $this->get(route('inventory.ledger'))->assertOk()
+            ->assertSee('class="button" href="'.route('inventory.outbound').'"', false);
         $stocktake = $this->start('stocktake', $other->id);
+        $this->get(route('inventory.index'))->assertOk()
+            ->assertSee(route('inventory.show', $countA))->assertSee(route('inventory.show', $stocktake));
         $this->scan($stocktake, 'SAME-1');
         $this->getJson(route('inventory.state', $stocktake))->assertJson(['targets' => 1, 'matched' => 1]);
         $this->finish($stocktake);
@@ -136,10 +143,14 @@ class StockLedgerTest extends TestCase
         $photo = $this->scan($out, 'SAME-1');
         $this->patchJson(route('inventory.register', [$out, $photo]), ['serial' => 'ONLY-A'])->assertUnprocessable();
         $this->finish($out);
+        $this->getJson(route('inventory.state', $countA))->assertJson(['targets' => 2, 'completed' => false]);
         $this->assertSame(2, $this->company->units()->whereNull('shipped_at')->count());
         $this->assertSame(0, $other->units()->whereNull('shipped_at')->count());
         $unit = $this->company->units()->where('product_id', $this->productId)->where('serial', 'SAME-1')->sole();
-        $this->get(route('inventory.unit', $unit))->assertOk()->assertDontSee('作業outbound')->assertDontSee('作業stocktake');
+        $this->get(route('inventory.unit', $unit))->assertOk()
+            ->assertSee(route('inventory.show', $countA))
+            ->assertDontSee(route('inventory.show', $stocktake))
+            ->assertDontSee(route('inventory.show', $out));
         $this->get(route('inventory.inbound', ['product_id' => $other->id]))->assertOk()
             ->assertSee(route('inventory.show', $second))->assertDontSee(route('inventory.show', $first));
     }
@@ -157,6 +168,7 @@ class StockLedgerTest extends TestCase
         $this->postJson(route('inventory.create'), ['stocktake_name' => '重複', 'type' => 'stocktake', 'product_id' => $this->productId])->assertUnprocessable();
         $this->postJson(route('inventory.create'), ['destination' => '出庫先', 'type' => 'outbound', 'product_id' => $this->productId])->assertUnprocessable();
         $this->postJson(route('inventory.complete', $outbound))->assertUnprocessable();
+        $this->getJson(route('inventory.state', $outbound))->assertJson(['blocked' => true, 'can_complete' => false]);
 
         $new = $this->start('inbound');
         $this->scan($new, '0003');
@@ -176,6 +188,14 @@ class StockLedgerTest extends TestCase
         $this->deleteJson(route('inventory.remove', [$stocktake, $extra]))->assertConflict();
 
         $missing = $this->company->units()->where('serial', '0002')->sole();
+        $other = $this->company->products()->create(['name' => '製品B']);
+        $this->start('stocktake', $other->id);
+        $next = $this->start('stocktake');
+        $this->get(route('inventory.differences', $stocktake))->assertOk()->assertDontSee('在庫から除外</button>', false);
+        $this->postJson(route('inventory.adjust', $stocktake), ['difference' => 'missing', 'id' => $missing->id])
+            ->assertUnprocessable()->assertJsonValidationErrors('adjust');
+        $this->finish($next);
+        $this->get(route('inventory.differences', $stocktake))->assertOk()->assertSee('在庫から除外</button>', false);
         $this->post(route('inventory.adjust', $stocktake), ['difference' => 'missing', 'id' => $missing->id])->assertRedirect();
         $this->post(route('inventory.adjust', $stocktake), ['difference' => 'extra', 'id' => $extra->id])->assertRedirect();
         $this->postJson(route('inventory.adjust', $stocktake), ['difference' => 'extra', 'id' => $extra->id])->assertUnprocessable();

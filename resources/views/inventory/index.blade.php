@@ -17,10 +17,6 @@
             @endif
         @endif
 
-        @if ($type === 'outbound' && $stocktake)
-            <p class="panel"><a href="{{ route('inventory.show', $stocktake) }}">棚卸し中</a>のため、出庫の開始と確定は棚卸しの完了後に行ってください。</p>
-        @endif
-
         @if ($active->isNotEmpty())
             <section class="history">
                 <h2>作業中の{{ $label }}</h2>
@@ -46,14 +42,15 @@
             </section>
         @endif
 
-        @if (!$stocktake || $type === 'inbound')
+        @php($blockedProductIds = $type === 'inbound' ? collect() : $stocktakeProductIds)
+        @if ($products->isEmpty() || $products->count() > $blockedProductIds->count())
             <section class="panel work-panel new-batch">
                 <h2>新しい{{ $label }}</h2>
                 @if ($products->isEmpty())
                     <a href="{{ route('inventory.products') }}">製品マスタで製品を登録してください。</a>
                 @elseif ($type === 'stocktake')
                     <p class="muted">選択した製品の在庫を照合します。棚卸し開始後に入荷した製品は次回の対象になります。</p>
-                @elseif ($type === 'inbound' && $stocktake)
+                @elseif ($type === 'inbound' && $stocktakeProductIds->isNotEmpty())
                     <p class="muted">棚卸し中に入荷した製品は次回の棚卸し対象です。</p>
                 @endif
                 @if ($products->isNotEmpty())
@@ -81,6 +78,8 @@
                 </form>
                 @endif
             </section>
+        @else
+            <p class="panel">すべての製品が<a href="{{ route('inventory.index') }}">棚卸し中</a>です。棚卸しを完了した製品から{{ $label }}を開始できます。</p>
         @endif
 
         <section class="history">

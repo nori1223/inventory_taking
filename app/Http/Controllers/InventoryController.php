@@ -43,14 +43,17 @@ class InventoryController extends Controller
             $history->where('product_id', $filter);
         }
 
+        $active = (clone $query)->whereNull('completed_at')->get();
+        $stocktakes = $type === 'stocktake' ? $active : $company->activeStocktakes()->get();
+
         return view('inventory.index', [
             'products' => $products,
             'filter' => $filter,
             'type' => $type,
             'label' => InventoryBatch::TYPES[$type],
-            'active' => (clone $query)->whereNull('completed_at')->get(),
+            'active' => $active,
             'history' => $history->paginate(15)->withQueryString(),
-            'stocktake' => $company->activeStocktake(),
+            'stocktakeProductIds' => $stocktakes->pluck('product_id')->unique(),
             'stockCount' => $company->units()->whereNotNull('active_key')->count(),
             'deleteNotice' => $request->session()->pull('inventory.batch_delete'),
         ]);
@@ -96,6 +99,7 @@ class InventoryController extends Controller
 
         return view('inventory.differences', [
             'batch' => $batch,
+            'adjustBlocked' => $batch->completed_at && $batch->company->hasActiveStocktakeFor($batch->product_id),
             'difference' => $difference,
             'records' => $query->orderBy('serial')->paginate(30)->withQueryString(),
         ]);
@@ -314,7 +318,7 @@ class InventoryController extends Controller
         $summary = $this->summaryCounts($photos->countBy('status'), $received);
         $targets = $batch->type === 'stocktake' ? $batch->targets()->pluck('serial_key')->flip() : null;
         $matched = $targets ? $photos->where('status', 'registered')->filter(fn ($photo) => $targets->has($photo->serial_key))->count() : 0;
-        $blocked = $batch->type === 'outbound' && $batch->company->activeStocktake();
+        $blocked = $batch->type === 'outbound' && $batch->company->hasActiveStocktakeFor($batch->product_id);
         $ready = $summary['registered'] === $summary['saved'];
         if ($batch->type === 'inbound') {
             $remaining = $photos->where('received_unit_exists', false);

@@ -29,8 +29,13 @@ class Company extends Model
         return $this->hasMany(InventoryUnit::class);
     }
 
-    public function activeStocktake(): ?InventoryBatch
+    public function activeStocktakes(): HasMany
     {
-        return $this->inventoryBatches()->where('type', 'stocktake')->whereNull('completed_at')->first();
+        return $this->inventoryBatches()->where('type', 'stocktake')->whereNull('completed_at');
+    }
+
+    public function hasActiveStocktakeFor(int $productId): bool
+    {
+        return $this->activeStocktakes()->where('product_id', $productId)->exists();
     }
 }

@@ -6,8 +6,9 @@
             <option value="">製品を選択してください</option>
         @endif
         @foreach ($products as $product)
-            <option value="{{ $product->id }}" @selected(($searchProducts ? $filter : old('product_id')) == $product->id)>
-                {{ $product->label() }}
+            @php($blocked = !$searchProducts && $blockedProductIds->contains($product->id))
+            <option value="{{ $product->id }}" @disabled($blocked) @selected(!$blocked && ($searchProducts ? $filter : old('product_id')) == $product->id)>
+                {{ $product->label() }}{{ $blocked ? '（棚卸し中）' : '' }}
             </option>
         @endforeach
     </select>

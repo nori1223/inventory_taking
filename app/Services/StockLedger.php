@@ -16,7 +16,7 @@ class StockLedger
     {
         return DB::transaction(function () use ($user, $input) {
             $company = Company::lockForUpdate()->findOrFail($user->company_id);
-            $this->checkAvailability($company, $input['type']);
+            $this->checkAvailability($company, $input['type'], $input['product_id']);
             $batch = $company->inventoryBatches()->create($input);
 
             if ($batch->type === 'stocktake') {
@@ -31,13 +31,13 @@ class StockLedger
         });
     }
 
-    private function checkAvailability(Company $company, string $type): void
+    private function checkAvailability(Company $company, string $type, int $productId): void
     {
-        if ($type === 'inbound' || ! $company->activeStocktake()) {
+        if ($type === 'inbound' || ! $company->hasActiveStocktakeFor($productId)) {
             return;
         }
 
-        $message = $type === 'stocktake' ? '作業中の棚卸しがあります。' : '棚卸し中は出庫できません。棚卸しの完了後に出庫してください。';
+        $message = $type === 'stocktake' ? 'この製品はすでに棚卸し中です。' : 'この製品は棚卸しの完了後に出庫できます。';
         throw ValidationException::withMessages(['type' => $message]);
     }
 
@@ -74,7 +74,7 @@ class StockLedger
                 return;
             }
             if ($batch->type === 'outbound') {
-                $this->checkAvailability($company, $batch->type);
+                $this->checkAvailability($company, $batch->type, $batch->product_id);
             }
 
             $photos = $batch->photos()->withExists('receivedUnit')->get();
@@ -142,8 +142,8 @@ class StockLedger
         DB::transaction(function () use ($user, $batch, $difference, $id) {
             $company = Company::lockForUpdate()->findOrFail($user->company_id);
             $batch = $company->inventoryBatches()->where('type', 'stocktake')->whereNotNull('completed_at')->findOrFail($batch->id);
-            if ($company->activeStocktake()) {
-                throw ValidationException::withMessages(['adjust' => '作業中の棚卸しを完了してから台帳を修正してください。']);
+            if ($company->hasActiveStocktakeFor($batch->product_id)) {
+                throw ValidationException::withMessages(['adjust' => 'この製品の棚卸しを完了してから台帳を修正してください。']);
             }
 
             if ($difference === 'missing') {
