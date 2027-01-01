@@ -5,7 +5,7 @@
 @section('content')
     <div class="page-heading">
         <div>
-            <a class="back" id="back-to-results" href="{{ route('inventory.show', $batch) }}"><span class="chevron" aria-hidden="true"></span>認識結果に戻る</a>
+            <a class="back" id="back-to-results" href="{{ route('inventory.show', $batch) }}"><span class="chevron" aria-hidden="true"></span>{{ $batch->type === 'stocktake' ? '棚卸しに戻る' : '認識結果に戻る' }}</a>
             <h1>シリアル番号の撮影</h1>
             @if ($batch->type !== 'inbound')
                 <p>{{ $batch->product->label() }}</p>

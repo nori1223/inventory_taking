@@ -40,7 +40,7 @@ class InventoryBatch extends Model
 
     public function targets(): BelongsToMany
     {
-        return $this->belongsToMany(InventoryUnit::class, 'stocktake_targets');
+        return $this->belongsToMany(InventoryUnit::class, 'stocktake_targets')->withPivot('remove_on_completion');
     }
 
     public function missing(): BelongsToMany
@@ -79,11 +79,29 @@ class InventoryBatch extends Model
         abort_if($this->completed_at, 409, 'この作業はすでに完了しています。');
     }
 
-    public function revision(Collection $photos): string
+    public function revision(Collection $photos, ?Collection $targets = null): string
     {
-        return hash('sha256', $photos->sortBy('id')->values()->map(fn ($photo) => [
+        $data = $photos->sortBy('id')->values()->map(fn ($photo) => [
             $photo->id, $photo->status, $photo->serial, $photo->candidate, (bool) $photo->received_unit_exists,
-        ])->toJson());
+            (bool) $photo->add_on_completion,
+        ]);
+        if ($this->type === 'stocktake') {
+            $targets ??= $this->targets()->get();
+            $data->push($targets->filter(fn ($unit) => $unit->pivot->remove_on_completion)->pluck('id')->sort()->values());
+        }
+
+        return hash('sha256', $data->toJson());
+    }
+
+    public function registerPhoto(InventoryPhoto $photo, string $serial): void
+    {
+        if ($this->type === 'stocktake' && $photo->serial !== $serial) {
+            $photo->add_on_completion = false;
+            $this->targets()->wherePivot('remove_on_completion', true)
+                ->where('inventory_units.serial_key', hash('sha256', $serial))
+                ->get()->each(fn ($unit) => $unit->pivot->update(['remove_on_completion' => false]));
+        }
+        $photo->register($serial);
     }
 
     public function serialError(string $serial, ?int $photoId = null): ?string

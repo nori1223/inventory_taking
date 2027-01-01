@@ -78,8 +78,8 @@ class StockLedger
             }
 
             $photos = $batch->photos()->withExists('receivedUnit')->get();
-            if ($revision !== null && $revision !== $batch->revision($photos)) {
-                throw ValidationException::withMessages(['photos' => '撮影結果が変わりました。最新の内容を確認してください。']);
+            if (($revision !== null || $batch->type === 'stocktake') && $revision !== $batch->revision($photos)) {
+                throw ValidationException::withMessages(['photos' => '撮影結果または対応が変わりました。最新の内容を確認してください。']);
             }
             if (($batch->type !== 'inbound' || $revision === null)
                 && $photos->contains(fn ($photo) => $photo->status !== 'registered')) {
@@ -89,6 +89,14 @@ class StockLedger
                 throw ValidationException::withMessages(['photos' => '製品を1台以上撮影してください。']);
             }
             $now = now();
+            if ($batch->type === 'stocktake') {
+                foreach ($batch->missing()->wherePivot('remove_on_completion', true)->get() as $unit) {
+                    $this->removeMissing($user, $batch, $unit, $now);
+                }
+                foreach ($batch->extra()->where('add_on_completion', true)->get() as $photo) {
+                    $this->addExtra($user, $company, $batch, $photo, $now);
+                }
+            }
             foreach ($photos as $photo) {
                 if ($batch->type === 'inbound') {
                     if (! $photo->received_unit_exists) {
@@ -148,22 +156,32 @@ class StockLedger
 
             if ($difference === 'missing') {
                 $unit = $batch->missing()->where('inventory_units.company_id', $company->id)->findOrFail($id);
-                if ($unit->shipped_at) {
-                    throw ValidationException::withMessages(['adjust' => 'この製品はすでに在庫から外れています。']);
-                }
-                $unit->update([
-                    'active_key' => null, 'removed_by_stocktake_id' => $batch->id,
-                    'shipped_by' => $user->id, 'shipped_at' => now(),
-                ]);
+                $this->removeMissing($user, $batch, $unit, now());
                 return;
             }
 
             $photo = $batch->extra()->findOrFail($id);
-            if ($company->units()->where('product_id', $batch->product_id)->where('serial_key', $photo->serial_key)
-                ->where('received_at', '>=', $batch->created_at)->exists()) {
-                throw ValidationException::withMessages(['adjust' => '棚卸し開始後にこの番号の入荷記録があります。台帳を確認してください。']);
-            }
-            $this->receive($company, $batch, $photo, $user, now());
+            $this->addExtra($user, $company, $batch, $photo, now());
         });
+    }
+
+    private function removeMissing(User $user, InventoryBatch $batch, \App\Models\InventoryUnit $unit, Carbon $now): void
+    {
+        if ($unit->shipped_at) {
+            throw ValidationException::withMessages(['adjust' => $unit->serial.' はすでに在庫から外れています。']);
+        }
+        $unit->update([
+            'active_key' => null, 'removed_by_stocktake_id' => $batch->id,
+            'shipped_by' => $user->id, 'shipped_at' => $now,
+        ]);
+    }
+
+    private function addExtra(User $user, Company $company, InventoryBatch $batch, InventoryPhoto $photo, Carbon $now): void
+    {
+        if ($company->units()->where('product_id', $batch->product_id)->where('serial_key', $photo->serial_key)
+            ->where('received_at', '>=', $batch->created_at)->exists()) {
+            throw ValidationException::withMessages(['adjust' => $photo->serial.' は棚卸し開始後に入荷しています。台帳を確認してください。']);
+        }
+        $this->receive($company, $batch, $photo, $user, $now);
     }
 }

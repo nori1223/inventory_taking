@@ -38,6 +38,7 @@ Route::controller(InventoryController::class)
         Route::post('/batches/{batch}/complete', 'complete')->name('complete');
         Route::get('/batches/{batch}/differences', 'differences')->name('differences');
         Route::post('/batches/{batch}/adjust', 'adjust')->name('adjust');
+        Route::patch('/batches/{batch}/decision', 'decision')->name('decision');
         Route::get('/batches/{batch}', 'show')->name('show');
         Route::delete('/batches/{batch}', 'destroy')->name('destroy');
         Route::get('/batches/{batch}/capture', 'capture')->name('capture');

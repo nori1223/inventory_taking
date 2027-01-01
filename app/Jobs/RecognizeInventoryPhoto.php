@@ -63,7 +63,7 @@ class RecognizeInventoryPhoto implements ShouldQueue
                 if ($error = $batch->serialError($serial, $photo->id)) {
                     $photo->reason = $error;
                 } elseif ($batch->type === 'inbound' || config('inventory.auto_register')) {
-                    $photo->register($serial);
+                    $batch->registerPhoto($photo, $serial);
                 } else {
                     $photo->reason = null;
                 }

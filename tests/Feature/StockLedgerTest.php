@@ -206,6 +206,45 @@ class StockLedgerTest extends TestCase
         $this->get(route('inventory.unit', $missing))->assertOk()->assertSee('棚卸しで在庫から除外');
     }
 
+    public function test_stocktake_applies_only_selected_differences_and_rejects_stale_confirmation(): void
+    {
+        $inbound = $this->start('inbound');
+        $this->scan($inbound, 'A-1');
+        $this->scan($inbound, 'A-2');
+        $this->finish($inbound);
+        $batch = $this->start('stocktake');
+        $extra = $this->scan($batch, 'B-1');
+        $state = $this->getJson(route('inventory.state', $batch))->json();
+        $this->assertSame(['A-1', 'A-2'], array_column($state['missing_items'], 'serial'));
+        $url = route('inventory.decision', $batch);
+        $this->patchJson($url, ['difference' => 'missing', 'id' => $state['missing_items'][0]['id'], 'serial' => 'A-1', 'apply' => true])->assertNoContent();
+        $this->patchJson($url, ['difference' => 'extra', 'id' => $extra->id, 'serial' => 'B-1', 'apply' => true])->assertNoContent();
+        $this->postJson(route('inventory.complete', $batch), ['revision' => $state['revision']])->assertUnprocessable();
+        $this->assertSame(['A-1', 'A-2'], $this->company->units()->whereNull('shipped_at')->orderBy('serial')->pluck('serial')->all());
+        $this->finish($batch);
+        $this->assertSame(['A-2', 'B-1'], $this->company->units()->whereNull('shipped_at')->orderBy('serial')->pluck('serial')->all());
+        $this->getJson(route('inventory.state', $batch))->assertJsonPath('missing_items.0.adjusted', true)
+            ->assertJsonPath('missing_items.1.adjusted', false)->assertJsonPath('photos.0.adjusted', true);
+    }
+
+    public function test_correcting_a_number_clears_both_decisions_even_if_the_difference_returns(): void
+    {
+        $inbound = $this->start('inbound');
+        $this->scan($inbound, 'A-1');
+        $this->finish($inbound);
+        $batch = $this->start('stocktake');
+        $photo = $this->scan($batch, 'B-1');
+        $unit = $this->company->units()->sole();
+        $url = route('inventory.decision', $batch);
+        $this->patchJson($url, ['difference' => 'missing', 'id' => $unit->id, 'serial' => 'A-1', 'apply' => true])->assertNoContent();
+        $this->patchJson($url, ['difference' => 'extra', 'id' => $photo->id, 'serial' => 'B-1', 'apply' => true])->assertNoContent();
+        $register = route('inventory.register', [$batch, $photo]);
+        $this->patchJson($register, ['serial' => 'A-1'])->assertNoContent();
+        $this->patchJson($register, ['serial' => 'B-1'])->assertNoContent();
+        $this->getJson(route('inventory.state', $batch))->assertJsonPath('missing_items.0.apply', false)
+            ->assertJsonPath('photos.0.apply', false);
+    }
+
     public function test_confirmation_is_atomic_and_repeated_receipts_keep_the_history(): void
     {
         $first = $this->start('inbound');

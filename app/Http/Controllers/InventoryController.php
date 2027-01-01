@@ -105,6 +105,33 @@ class InventoryController extends Controller
         ]);
     }
 
+    public function decision(Request $request, InventoryBatch $batch)
+    {
+        abort_unless($batch->type === 'stocktake', 404);
+        $input = $request->validate([
+            'difference' => ['required', 'in:missing,extra'],
+            'id' => ['required', 'integer'],
+            'serial' => ['required', 'string'],
+            'apply' => ['required', 'boolean'],
+        ]);
+        DB::transaction(function () use ($batch, $input) {
+            $batch = InventoryBatch::lockForUpdate()->findOrFail($batch->id);
+            $batch->assertOpen();
+            $missing = $input['difference'] === 'missing';
+            $query = $missing ? $batch->missing() : $batch->extra();
+            $record = $query->find($input['id']);
+            abort_unless($record && $record->serial === $input['serial'], 409, '照合結果が変わりました。最新の内容を確認してください。');
+            if ($missing) {
+                $record->pivot->update(['remove_on_completion' => $input['apply']]);
+            } else {
+                $record->add_on_completion = $input['apply'];
+                $record->save();
+            }
+        });
+
+        return response()->noContent();
+    }
+
     public function adjust(Request $request, InventoryBatch $batch, StockLedger $ledger)
     {
         $input = $request->validate(['difference' => ['required', 'in:missing,extra'], 'id' => ['required', 'integer']]);
@@ -231,7 +258,7 @@ class InventoryController extends Controller
             if ($error = $batch->serialError($serial, $photo->id)) {
                 throw ValidationException::withMessages(['serial' => $error]);
             }
-            $photo->register($serial);
+            $batch->registerPhoto($photo, $serial);
             $photo->save();
         });
 
@@ -316,8 +343,11 @@ class InventoryController extends Controller
         $photos = $batch->photos()->withExists('receivedUnit')->latest('id')->get();
         $received = $batch->type === 'inbound' ? $photos->where('received_unit_exists', true)->count() : null;
         $summary = $this->summaryCounts($photos->countBy('status'), $received);
-        $targets = $batch->type === 'stocktake' ? $batch->targets()->pluck('serial_key')->flip() : null;
-        $matched = $targets ? $photos->where('status', 'registered')->filter(fn ($photo) => $targets->has($photo->serial_key))->count() : 0;
+        $targets = $batch->type === 'stocktake' ? $batch->targets()->get()->keyBy('serial_key') : null;
+        $registered = $photos->where('status', 'registered')->keyBy('serial_key');
+        $missing = $targets?->diffKeys($registered)->sortBy('serial', SORT_STRING);
+        $matched = $targets ? $targets->count() - $missing->count() : 0;
+        $adjustBlocked = $targets && $batch->completed_at && $batch->company->hasActiveStocktakeFor($batch->product_id);
         $blocked = $batch->type === 'outbound' && $batch->company->hasActiveStocktakeFor($batch->product_id);
         $ready = $summary['registered'] === $summary['saved'];
         if ($batch->type === 'inbound') {
@@ -333,7 +363,15 @@ class InventoryController extends Controller
             'blocked' => (bool) $blocked,
             'can_complete' => ! $batch->completed_at && ! $blocked && $ready
                 && ($summary['saved'] > 0 || $targets !== null),
-            'revision' => $batch->revision($photos),
+            'revision' => $batch->revision($photos, $targets),
+            'adjust_blocked' => $adjustBlocked,
+            'missing_items' => $missing?->map(fn ($unit) => [
+                'id' => $unit->id,
+                'serial' => $unit->serial,
+                'history' => route('inventory.unit', $unit),
+                'apply' => (bool) $unit->pivot->remove_on_completion,
+                'adjusted' => (bool) $unit->shipped_at,
+            ])->values(),
             'targets' => $targets?->count(),
             'matched' => $matched,
             'missing' => $targets ? $targets->count() - $matched : 0,
@@ -347,6 +385,8 @@ class InventoryController extends Controller
                     'receive' => $batch->type === 'inbound' && ! $photo->received_unit_exists && $photo->inboundSerial() !== null
                         ? route('inventory.receive', [$batch, $photo]) : null,
                     'serial' => $photo->serial,
+                    'apply' => (bool) $photo->add_on_completion,
+                    'adjusted' => (bool) $photo->received_unit_exists,
                     'match' => $targets && $photo->status === 'registered' ? ($targets->has($photo->serial_key) ? 'matched' : 'extra') : null,
                     'candidate' => $photo->candidate,
                     'reason' => $photo->reason === InventoryPhoto::LEGACY_REVIEW_PROMPT ? null : $photo->reason,
