@@ -74,7 +74,7 @@ function setupCapture(capture) {
                 if (latest) {
                     const status = latest.received ? '入荷済み'
                         : capture.dataset.type === 'stocktake' ? ({ matched: '確認済み', extra: '台帳にない現物' }[latest.match] ?? '要対応')
-                        : capture.dataset.type === 'inbound' || latest.status !== 'registered' ? '要確認' : '登録済み';
+                        : capture.dataset.type === 'inbound' ? '要確認' : latest.status === 'registered' ? '出庫候補' : '要対応';
                     byId('latest-result').textContent = ['直近の読取結果', latest.serial, status, latest.reason].filter(Boolean).join(' · ');
                 }
             }
@@ -265,8 +265,6 @@ function setupResults(batch) {
     const preview = byId('photo-preview');
     const toolbar = byId('results-toolbar');
     const filter = byId('result-filter');
-    const bulkButton = byId('bulk-register');
-    const bulkStatus = byId('bulk-status');
     const empty = byId('empty');
     const more = byId('more');
     const rows = new Map();
@@ -276,12 +274,10 @@ function setupResults(batch) {
     let displayedRows = [];
     let state;
     let stateRequest;
-    let bulkRunning = false;
     let pendingChanges = 0;
     let submitting = false;
 
-    function updateBulkControls() {
-        const count = displayedRows.length;
+    function updateControls() {
         if (inbound) {
             for (const entry of displayedRows) {
                 const receive = entry.form.querySelector('[data-action="receive"]');
@@ -289,15 +285,8 @@ function setupResults(batch) {
                     || entry.serial.value !== entry.serial.defaultValue;
             }
         }
-        if (bulkButton) {
-            bulkButton.hidden = filter.value !== 'review' || !count;
-            bulkButton.disabled = !count || bulkRunning || pendingChanges > 0;
-            bulkButton.textContent = `表示中の${count}件をまとめて登録`;
-        }
-        if (filter) filter.disabled = bulkRunning;
-        if (more) more.disabled = bulkRunning;
         if (complete) {
-            complete.disabled = submitting || !state?.can_complete || bulkRunning || pendingChanges > 0
+            complete.disabled = submitting || !state?.can_complete || pendingChanges > 0
                 || Array.from(rows.values()).some(hasUnfinishedEdit);
         }
     }
@@ -320,15 +309,15 @@ function setupResults(batch) {
         }
     }
 
-    function register(entry, value = entry.serial.value, reviewOnly = entry.photo.status === 'review') {
-        const serial = value.trim();
+    function register(entry) {
+        const serial = entry.serial.value.trim();
         if (!serial) {
             entry.serial.setAttribute('aria-invalid', 'true');
             message(entry.error, 'シリアル番号を入力してください。');
             return false;
         }
         const body = new URLSearchParams({ serial });
-        if (reviewOnly) body.set('review_only', '1');
+        if (entry.photo.status === 'review') body.set('review_only', '1');
         return mutate(entry, entry.photo.register, 'PATCH', body);
     }
 
@@ -338,11 +327,11 @@ function setupResults(batch) {
     }
 
     async function changeRow(entry, change) {
-        if (bulkRunning || entry.saving) return;
+        if (entry.saving) return;
         entry.saving = true;
         pendingChanges++;
         lockRow(entry, true);
-        updateBulkControls();
+        updateControls();
         try {
             if (await change()) {
                 if (inbound) state.can_complete = false;
@@ -352,7 +341,7 @@ function setupResults(batch) {
             entry.saving = false;
             pendingChanges--;
             lockRow(entry, false);
-            updateBulkControls();
+            updateControls();
         }
     }
 
@@ -363,14 +352,12 @@ function setupResults(batch) {
         const serial = form.elements.serial;
         const entry = { row, form, serial, error, saving: false };
         serial.addEventListener('input', () => {
-            if (inbound || stocktake) {
-                message(error, '');
-                serial.removeAttribute('aria-invalid');
-            }
-            if (stocktake && entry.photo.status === 'registered') {
+            message(error, '');
+            serial.removeAttribute('aria-invalid');
+            if (!inbound && entry.photo.status === 'registered') {
                 form.querySelector('[type="submit"]').hidden = serial.value === serial.defaultValue;
             }
-            updateBulkControls();
+            updateControls();
         });
         error.id = `photo-error-${photo.id}`;
         serial.setAttribute('aria-describedby', error.id);
@@ -413,7 +400,6 @@ function setupResults(batch) {
             }
         });
 
-        lockRow(entry, bulkRunning);
         return entry;
     }
 
@@ -433,7 +419,7 @@ function setupResults(batch) {
 
         const tag = row.querySelector('.tag');
         const status = displayStatus(photo);
-        tag.textContent = status === 'received' ? '入荷済み' : status === 'review' ? (stocktake ? (photo.candidate ? '重複' : '読取失敗') : '要確認') : photo.match === 'matched' ? '確認済み'
+        tag.textContent = status === 'received' ? '入荷済み' : status === 'review' ? (stocktake ? (photo.candidate ? '重複' : '読取失敗') : inbound ? '要確認' : '要対応') : photo.match === 'matched' ? '確認済み'
             : photo.match === 'extra' ? '台帳にない現物' : readyLabel;
         if (completed || photo.received) {
             serial.readOnly = true;
@@ -457,8 +443,7 @@ function setupResults(batch) {
         row.querySelector('.reason').textContent = photo.reason ?? '';
         const submit = row.querySelector('[type="submit"]');
         if (submit) {
-            submit.textContent = stocktake ? '保存' : registered ? '変更を保存' : '登録';
-            if (stocktake) submit.hidden = completed || (registered && serial.value === serial.defaultValue);
+            submit.hidden = completed || (registered && serial.value === serial.defaultValue);
             submit.classList.toggle('primary', !registered);
         }
         row.querySelector('[data-action="retry"]').hidden = completed || registered;
@@ -487,7 +472,7 @@ function setupResults(batch) {
             container.append(label);
         }
         button.addEventListener('click', async () => {
-            if (pendingChanges || bulkRunning || submitting) return;
+            if (pendingChanges || submitting) return;
             if (!missing && hasUnfinishedEdit(rows.get(item.id))) {
                 message(byId('decision-error'), '先に修正した番号を保存してください。');
                 return;
@@ -512,7 +497,7 @@ function setupResults(batch) {
             }
             pendingChanges++;
             button.disabled = true;
-            updateBulkControls();
+            updateControls();
             message(byId('decision-error'), '');
             try {
                 await request(batch.dataset.decision, 'PATCH', body);
@@ -522,7 +507,7 @@ function setupResults(batch) {
             } finally {
                 button.disabled = false;
                 pendingChanges--;
-                updateBulkControls();
+                updateControls();
             }
         });
         container.append(button);
@@ -563,7 +548,7 @@ function setupResults(batch) {
             empty.hidden = photos.length > 0;
             empty.textContent = {
                 all: '認識が終わった写真がここに表示されます。',
-                review: '要確認の結果はありません。',
+                review: inbound ? '要確認の結果はありません。' : '要対応の写真はありません。',
                 registered: readyLabel + 'の結果はありません。',
                 received: '入荷済みの製品はありません。',
             }[filter.value];
@@ -626,11 +611,12 @@ function setupResults(batch) {
             byId('complete-note').textContent = stocktake
                 ? (state.pending ? '読取中です。' : state.review ? '読取失敗・重複の写真は番号を修正するか削除してください。' : '')
                 : state.blocked ? '棚卸しの完了後に出庫できます。'
-                : state.pending || state.review ? '認識待ち・要確認の写真をすべて処理してください。'
+                : state.pending ? '読取中です。'
+                : state.review ? '要対応の写真は番号を修正するか削除してください。'
                 : !state.can_complete ? '製品を撮影してください。' : '';
             byId('confirm-complete').disabled = !state.can_complete;
         }
-        updateBulkControls();
+        updateControls();
     }
 
     if (inbound) complete?.form.addEventListener('submit', event => {
@@ -680,41 +666,13 @@ function setupResults(batch) {
         return stateRequest;
     }
 
-    bulkButton?.addEventListener('click', async () => {
-        if (filter.value !== 'review' || bulkRunning || pendingChanges || !displayedRows.length) return;
-        const targets = displayedRows.map(entry => ({ entry, serial: entry.serial.value }));
-
-        bulkRunning = true;
-        const action = '登録';
-        bulkStatus.textContent = action + '中です。';
-        for (const entry of rows.values()) lockRow(entry, true);
-        updateBulkControls();
-
-        let registered = 0;
-        try {
-            // Submit in display order so duplicate numbers get a consistent result.
-            for (const { entry, serial } of targets) {
-                if (await register(entry, serial, true)) registered++;
-            }
-            const failed = targets.length - registered;
-            bulkStatus.textContent = failed
-                ? `${registered}件${action}しました。${failed}件は各行のメッセージを確認してください。`
-                : `${registered}件${action}しました。`;
-            await refreshAfterChange();
-        } finally {
-            bulkRunning = false;
-            for (const entry of rows.values()) lockRow(entry, false);
-            updateBulkControls();
-        }
-    });
     filter?.addEventListener('change', () => {
         visibleCount = pageSize;
-        if (bulkStatus) bulkStatus.textContent = '';
         renderState();
     });
     for (const button of batch.querySelectorAll('[data-filter]')) {
         button.addEventListener('click', () => {
-            if (!state || bulkRunning) return;
+            if (!state) return;
             filter.value = button.dataset.filter;
             filter.dispatchEvent(new Event('change'));
             filter.focus();
@@ -727,10 +685,10 @@ function setupResults(batch) {
     window.addEventListener('pageshow', event => {
         if (!event.persisted) return;
         submitting = false;
-        if (!bulkRunning && !pendingChanges) void refresh();
+        if (!pendingChanges) void refresh();
     });
     void refresh();
-    if (!completed) setInterval(() => { if (!document.hidden && !bulkRunning && !pendingChanges) void refresh(); }, 2500);
+    if (!completed) setInterval(() => { if (!document.hidden && !pendingChanges) void refresh(); }, 2500);
 }
 
 const capture = byId('capture');

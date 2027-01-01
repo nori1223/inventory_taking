@@ -18,7 +18,7 @@ return new class extends Migration
                 $photos = $batch->photos()->where('status', 'review')->whereNotNull('candidate')->orderBy('id')->get();
                 foreach ($photos as $photo) {
                     if (preg_match(InventoryPhoto::SERIAL_PATTERN, $photo->candidate)) {
-                        $batch->applyStocktakeReading($photo);
+                        $batch->applyReading($photo);
                     }
                 }
             });

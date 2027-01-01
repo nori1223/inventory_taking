@@ -210,7 +210,6 @@ class StockLedgerTest extends TestCase
 
     public function test_stocktake_matches_readings_and_rechecks_duplicates_after_correction_and_deletion(): void
     {
-        config(['inventory.auto_register' => false]);
         $inbound = $this->start('inbound');
         $this->scan($inbound, 'A-1');
         $this->finish($inbound);
@@ -300,6 +299,36 @@ class StockLedgerTest extends TestCase
         $this->actingAs(User::factory()->for(Company::create(['name' => '他社', 'code' => 'other']))->create());
         $this->get(route('inventory.unit', $this->company->units()->first()))->assertNotFound();
         $this->get(route('inventory.ledger'))->assertOk()->assertDontSee('SN-1');
+    }
+
+    public function test_outbound_matches_readings_without_manual_registration_and_only_ships_on_completion(): void
+    {
+        $inbound = $this->start('inbound');
+        $this->scan($inbound, 'A-1');
+        $this->finish($inbound);
+        $batch = $this->start('outbound');
+        $this->mock(SerialRecognition::class)->shouldReceive('analyze')->times(3)->andReturn(
+            ['result' => ['serial' => 'A-1', 'status' => 'uncertain'], 'model' => 'test', 'duration_ms' => 100],
+            ['result' => ['serial' => 'A-1', 'status' => 'clear'], 'model' => 'test', 'duration_ms' => 100],
+            ['result' => ['serial' => 'B-1', 'status' => 'clear'], 'model' => 'test', 'duration_ms' => 100],
+        );
+        $photos = [];
+        foreach (['first', 'duplicate', 'unknown'] as $name) {
+            $photo = $batch->photos()->create(['capture_id' => Str::uuid(), 'path' => $name.'.png']);
+            (new RecognizeInventoryPhoto($batch->id, $photo->id))->handle(app(SerialRecognition::class));
+            $photos[] = $photo->refresh();
+        }
+        $this->assertSame('A-1', $photos[0]->serial);
+        $this->assertSame('review', $photos[1]->status);
+        $this->assertSame('この番号は台帳にありません。', $photos[2]->reason);
+        $this->getJson(route('inventory.state', $batch))->assertJson(['registered' => 1, 'review' => 2, 'can_complete' => false]);
+        $this->get(route('inventory.show', $batch))->assertSee('出庫候補')->assertDontSee('まとめて登録');
+        $this->deleteJson(route('inventory.remove', [$batch, $photos[0]]))->assertNoContent();
+        $this->deleteJson(route('inventory.remove', [$batch, $photos[2]]))->assertNoContent();
+        $this->assertSame('A-1', $photos[1]->refresh()->serial);
+        $this->assertNull($this->company->units()->sole()->shipped_at);
+        $this->finish($batch);
+        $this->assertNotNull($this->company->units()->sole()->shipped_at);
     }
 
     public function test_outbound_can_be_completed_with_a_blank_destination(): void

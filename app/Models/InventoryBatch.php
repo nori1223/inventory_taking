@@ -109,7 +109,7 @@ class InventoryBatch extends Model
         }
     }
 
-    public function applyStocktakeReading(InventoryPhoto $photo): void
+    public function applyReading(InventoryPhoto $photo): void
     {
         if ($error = $this->serialError($photo->candidate, $photo->id)) {
             $photo->reason = $error;
@@ -121,13 +121,13 @@ class InventoryBatch extends Model
 
     public function recheckDuplicate(?string $serial): void
     {
-        if ($this->type !== 'stocktake' || $serial === null) {
+        if ($this->type === 'inbound' || $serial === null) {
             return;
         }
         $duplicate = $this->photos()->where('status', 'review')->where('candidate', $serial)
             ->orderBy('id')->get()->first(fn ($photo) => $photo->candidate === $serial);
         if ($duplicate) {
-            $this->applyStocktakeReading($duplicate);
+            $this->applyReading($duplicate);
         }
     }
 
@@ -135,8 +135,8 @@ class InventoryBatch extends Model
     {
         $key = hash('sha256', $serial);
         if ($this->photos()->where('serial_key', $key)->whereKeyNot($photoId)->exists()) {
-            return $this->type === 'stocktake' ? '同じ番号の写真があります。番号を修正するか、重複した写真を削除してください。'
-                : 'この'.$this->label().'で同じ番号が登録されています。';
+            return $this->type === 'inbound' ? 'この入荷で同じ番号が登録されています。'
+                : '同じ番号の写真があります。番号を修正するか、重複した写真を削除してください。';
         }
         if ($this->type === 'stocktake') {
             return null;

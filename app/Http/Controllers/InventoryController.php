@@ -379,7 +379,7 @@ class InventoryController extends Controller
             'matched' => $matched,
             'missing' => $targets ? $targets->count() - $matched : 0,
             'extra' => $targets ? $summary['registered'] - $matched : 0,
-            'auto_register' => $batch->type === 'stocktake' || (bool) config('inventory.auto_register'),
+            'auto_register' => $batch->type !== 'inbound',
             'photos' => $photos->where('status', 'review')->concat($photos->where('status', 'registered')->values())->map(
                 fn (InventoryPhoto $photo) => [
                     'id' => $photo->id,

@@ -168,7 +168,6 @@ class InventoryTest extends TestCase
 
     public function test_inbound_accepts_recognized_numbers_together_and_saves_corrections_before_receipt(): void
     {
-        config(['inventory.auto_register' => false]);
         $batch = $this->company->inventoryBatches()->create(['product_id' => $this->productId]);
         $existing = $batch->photos()->create([
             'capture_id' => (string) Str::uuid(),
@@ -230,7 +229,7 @@ class InventoryTest extends TestCase
     {
         Storage::fake('local');
         Http::preventStrayRequests()->fake();
-        config(['inventory.provider' => 'openai_api', 'inventory.auto_register' => false]);
+        config(['inventory.provider' => 'openai_api']);
         $response = [
             'result' => ['serial' => '000137-A7', 'status' => 'clear'],
             'model' => 'Tesseract.js',
@@ -354,7 +353,6 @@ class InventoryTest extends TestCase
             'inventory.provider' => 'openai_api',
             'inventory.openai_api_key' => 'test-key',
             'inventory.openai_model' => 'gpt-6.1-terra',
-            'inventory.auto_register' => true,
         ]);
         Storage::fake('local');
         Process::fake();
@@ -451,7 +449,6 @@ class InventoryTest extends TestCase
 
     public function test_duplicate_auto_recognition_requires_correction_before_completion(): void
     {
-        config(['inventory.auto_register' => true]);
         $this->mock(SerialRecognition::class)->shouldReceive('analyze')->twice()->andReturn([
             'result' => ['serial' => '000137', 'status' => 'clear'],
             'model' => 'test-model',
