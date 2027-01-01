@@ -478,19 +478,12 @@ function setupResults(batch) {
             container.textContent = item.adjusted ? action + '済み' : '次の棚卸し完了後に台帳を修正できます。';
             return;
         }
-        if (missing && !completed && !item.apply) {
-            const link = document.createElement('a');
-            link.href = batch.dataset.capture;
-            link.className = 'button';
-            link.textContent = '撮影する';
-            container.append(link);
-        }
         const button = document.createElement('button');
         button.type = 'button';
-        button.textContent = item.apply ? '保留に戻す' : missing && !completed ? '見つからない' : action;
-        if (!completed) {
+        button.textContent = item.apply ? '取り消す' : action;
+        if (item.apply) {
             const label = document.createElement('span');
-            label.textContent = item.apply ? '完了時に' + action : '保留';
+            label.textContent = '完了時に' + action;
             container.append(label);
         }
         button.addEventListener('click', async () => {
@@ -654,8 +647,10 @@ function setupResults(batch) {
         if (stocktake) {
             const remove = state.missing_items.filter(item => item.apply).length;
             const add = state.photos.filter(photo => photo.apply).length;
-            const held = state.missing + state.extra - remove - add;
-            byId('decision-summary').textContent = `台帳に追加 ${add}台 ・ 在庫から除外 ${remove}台 ・ 保留 ${held}台`;
+            const changes = [];
+            if (add) changes.push(`台帳に追加 ${add}台`);
+            if (remove) changes.push(`在庫から除外 ${remove}台`);
+            byId('decision-summary').textContent = changes.join(' ・ ') || '在庫数は変わりません。';
         } else {
             const serials = state.photos.map(photo => {
                 const item = document.createElement('li');

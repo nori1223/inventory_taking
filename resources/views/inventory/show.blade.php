@@ -40,7 +40,7 @@
     @endif
 
     <div class="batch-stack" id="batch" data-type="{{ $batch->type }}" data-completed="{{ (int) $state['completed'] }}" data-state="{{ route('inventory.state', ['batch' => $batch, 'ai_details' => $aiDetails ? '1' : null]) }}"
-        @if ($batch->type === 'stocktake') data-decision="{{ route('inventory.decision', $batch) }}" data-adjust="{{ route('inventory.adjust', $batch) }}" data-capture="{{ route('inventory.capture', $batch) }}" @endif>
+        @if ($batch->type === 'stocktake') data-decision="{{ route('inventory.decision', $batch) }}" data-adjust="{{ route('inventory.adjust', $batch) }}" @endif>
         @if ($batch->type === 'stocktake')
             <section class="panel progress-panel">
                 <h2>確認済み <span data-count="matched">{{ $state['matched'] }}</span> / {{ $state['targets'] }}台</h2>
@@ -70,7 +70,7 @@
                 @if ($batch->type === 'stocktake')
                     <p>確認済み <span data-count="matched"></span>台 · 未確認 <span data-count="missing"></span>台 · 台帳にない現物 <span data-count="extra"></span>台</p>
                     <p id="decision-summary"></p>
-                    <p>保留分は完了後もこの画面で対応できます。完了後は写真や番号を変更できません。</p>
+                    <p>完了後は写真や番号を変更できません。</p>
                 @else
                     @if ($batch->destination !== null)
                         <p>出庫先 {{ $batch->destination }}</p>
@@ -121,9 +121,8 @@
             <section class="panel" id="differences">
                 <h2>棚卸し結果</h2>
                 @if (!$batch->completed_at)
-                    <p class="muted">読み取った番号は自動で台帳と照合します。番号が違う場合は書き直して「保存」を押してください。</p>
+                    <p class="muted">番号を直したら「保存」を押してください。追加・除外は棚卸し完了時に反映します。</p>
                 @endif
-                <p class="muted" id="decision-note">{{ $batch->completed_at ? '保留分はここで台帳を修正できます。' : '追加・除外は棚卸し完了時に反映します。判断を保留する場合はそのままお進みください。' }}</p>
                 <p class="error" id="result-error" role="alert" hidden></p>
                 <p id="decision-error" class="error" role="alert" hidden></p>
                 <div id="review-items" @if (!$state['review']) hidden @endif>
@@ -131,10 +130,8 @@
                     <ul id="results" class="results"></ul>
                 </div>
                 <h3>台帳にない現物 <span data-count="extra">{{ $state['extra'] }}</span>台</h3>
-                <p class="muted">{{ $batch->completed_at ? '棚卸し時に台帳になかった現物です。' : '写真と番号を確認し、在庫に加える場合は「台帳に追加」を選びます。' }}</p>
                 <ul id="extra-items" class="results"></ul>
                 <h3>まだ見つかっていない <span data-count="missing">{{ $state['missing'] }}</span>台</h3>
-                <p class="muted">{{ $batch->completed_at ? '棚卸し時に確認できなかった台帳の在庫です。' : '見つけたら撮影してください。探しても見つからない場合は「見つからない」を選びます。' }}</p>
                 <ul id="missing-items" class="results"></ul>
                 <h3>確認済み <span data-count="matched">{{ $state['matched'] }}</span>台</h3>
                 <ul id="matched-items" class="results"></ul>
