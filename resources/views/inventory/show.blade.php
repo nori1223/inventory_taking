@@ -10,7 +10,7 @@
             @if ($batch->type !== 'inbound')
                 <p>{{ $batch->product->label() }}</p>
             @endif
-            <p class="muted">{{ $batch->type === 'outbound' ? '出庫先' : $batch->label() }} · {{ $batch->recognitionLabel() }}
+            <p class="muted">{{ $batch->type === 'outbound' && $batch->destination !== null ? '出庫先' : $batch->label() }} · {{ $batch->recognitionLabel() }}
                 @if ($batch->completed_at)
                     · 完了 {{ $batch->completed_at->format('Y/m/d H:i') }} · {{ $batch->operator->name }}
                 @else
@@ -66,7 +66,7 @@
                     <p>確認済み <span data-count="matched"></span>台 · 未確認 <span data-count="missing"></span>台 · 台帳にない現物 <span data-count="extra"></span>台</p>
                     <p>差異は履歴に残ります。完了後は撮影結果を変更できません。</p>
                 @else
-                    @if ($batch->type === 'outbound')
+                    @if ($batch->destination !== null)
                         <p>出庫先 {{ $batch->destination }}</p>
                     @endif
                     <ol id="confirm-serials"></ol>

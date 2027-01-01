@@ -66,8 +66,8 @@
                             <input name="stocktake_name" required maxlength="100" value="{{ old('stocktake_name', now()->format('Y年n月j日').' 棚卸し') }}">
                         </label>
                     @elseif ($type === 'outbound')
-                        <label>出庫先
-                            <input name="destination" required maxlength="100" value="{{ old('destination') }}" placeholder="取引先名など">
+                        <label>出庫先（任意）
+                            <input name="destination" maxlength="100" value="{{ old('destination') }}" placeholder="取引先名など">
                         </label>
                     @endif
                     <label>読取方式

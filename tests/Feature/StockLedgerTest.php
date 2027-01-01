@@ -215,6 +215,25 @@ class StockLedgerTest extends TestCase
         $this->get(route('inventory.ledger'))->assertOk()->assertDontSee('SN-1');
     }
 
+    public function test_outbound_can_be_completed_with_a_blank_destination(): void
+    {
+        $inbound = $this->start('inbound');
+        $this->scan($inbound, 'A-1');
+        $this->finish($inbound);
+
+        $this->post(route('inventory.create'), [
+            'type' => 'outbound', 'product_id' => $this->productId, 'destination' => '',
+        ])->assertRedirect();
+        $outbound = $this->company->inventoryBatches()->where('type', 'outbound')->sole();
+        $this->assertNull($outbound->destination);
+        $this->get(route('inventory.show', $outbound))->assertOk()->assertSee('出庫先未入力');
+        $this->scan($outbound, 'A-1');
+        $this->finish($outbound);
+        $this->get(route('inventory.outbound'))->assertOk()->assertSee('出庫先未入力');
+        $this->get(route('inventory.unit', $this->company->units()->sole()))
+            ->assertOk()->assertSee('出庫済み')->assertSee('出庫先未入力');
+    }
+
     public function test_outbound_rejects_unknown_and_shipped_serials_and_inbound_rejects_active_serials(): void
     {
         $in = $this->start('inbound');
