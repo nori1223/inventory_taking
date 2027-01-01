@@ -6,6 +6,8 @@ use App\Models\Company;
 use App\Models\InventoryBatch;
 use App\Models\InventoryPhoto;
 use App\Models\User;
+use App\Jobs\RecognizeInventoryPhoto;
+use App\Services\SerialRecognition;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -204,6 +206,32 @@ class StockLedgerTest extends TestCase
         $this->finish($outbound);
         $this->get(route('inventory.ledger', ['status' => 'shipped']))->assertOk()->assertSee('0001')->assertSee('0002');
         $this->get(route('inventory.unit', $missing))->assertOk()->assertSee('棚卸しで在庫から除外');
+    }
+
+    public function test_stocktake_matches_readings_and_rechecks_duplicates_after_correction_and_deletion(): void
+    {
+        config(['inventory.auto_register' => false]);
+        $inbound = $this->start('inbound');
+        $this->scan($inbound, 'A-1');
+        $this->finish($inbound);
+        $batch = $this->start('stocktake');
+        $this->mock(SerialRecognition::class)->shouldReceive('analyze')->twice()->andReturn([
+            'result' => ['serial' => 'A-1', 'status' => 'uncertain'],
+            'model' => 'test-model',
+            'duration_ms' => 100,
+        ]);
+        foreach (['one.png', 'two.png'] as $filename) {
+            $photo = $batch->photos()->create(['capture_id' => Str::uuid(), 'path' => $filename]);
+            (new RecognizeInventoryPhoto($batch->id, $photo->id))->handle(app(SerialRecognition::class));
+        }
+        $this->get(route('inventory.show', $batch))->assertSee('棚卸し結果')->assertDontSee('撮影した現物')->assertDontSee('照合する');
+        $state = route('inventory.state', $batch);
+        $this->getJson($state)->assertJson(['matched' => 1, 'review' => 1, 'can_complete' => false]);
+        $first = $batch->photos()->where('status', 'registered')->sole();
+        $this->patchJson(route('inventory.register', [$batch, $first]), ['serial' => 'B-1'])->assertNoContent();
+        $this->getJson($state)->assertJson(['matched' => 1, 'extra' => 1, 'review' => 0, 'can_complete' => true]);
+        $this->deleteJson(route('inventory.remove', [$batch, $photo]))->assertNoContent();
+        $this->getJson($state)->assertJson(['matched' => 0, 'missing' => 1, 'extra' => 1]);
     }
 
     public function test_stocktake_applies_only_selected_differences_and_rejects_stale_confirmation(): void

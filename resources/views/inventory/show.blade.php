@@ -47,8 +47,8 @@
                 <progress id="progress" value="{{ $state['matched'] }}" max="{{ max(1, $state['targets']) }}" aria-label="確認済みの割合"></progress>
                 <div class="actions">
                     <span>読取中 <strong data-count="pending">{{ $state['pending'] }}</strong>台</span>
-                    <span>番号の確認待ち <strong data-count="review">{{ $state['review'] }}</strong>台</span>
-                    <a href="#differences">差異を見る</a>
+                    <span>要対応 <strong data-count="review">{{ $state['review'] }}</strong>件</span>
+                    <a href="#differences">棚卸し結果を見る</a>
                 </div>
             </section>
         @endif
@@ -85,13 +85,12 @@
                 </form>
             </dialog>
         @endif
+        @if ($batch->type !== 'stocktake')
         <section class="panel results-panel">
-            <h2>{{ $batch->type === 'stocktake' ? '撮影した現物' : '認識結果' }}</h2>
+            <h2>認識結果</h2>
             @if (!$batch->completed_at)
                 @if ($batch->type === 'inbound')
                     <p class="muted" id="mode-note">写真と番号を照合してください。修正した番号は入力欄を離れると自動で保存されます。</p>
-                @elseif ($batch->type === 'stocktake')
-                    <p class="muted" id="mode-note">写真と番号を見比べて「照合する」を押してください。{{ $state['auto_register'] ? '明確に読めた番号は自動で照合します。' : '' }}</p>
                 @else
                     <p class="muted" id="mode-note">{{ $state['auto_register'] ? '明確に読めた番号は自動登録します。要確認分を確認してください。' : '写真とシリアル番号を確認して登録してください。' }}</p>
                 @endif
@@ -99,11 +98,9 @@
             <div class="results-toolbar" id="results-toolbar" hidden>
                 <label>ステータス
                     <select id="result-filter">
-                        <option value="all">{{ $batch->type === 'stocktake' ? '確認待ちと確認済み' : 'すべて' }}</option>
-                        @if (!$batch->completed_at)<option value="review" @selected($batch->type !== 'inbound')>{{ $batch->type === 'stocktake' ? '番号の確認待ち' : '要確認' }}</option>@endif
-                        @if ($batch->type === 'stocktake')
-                            <option value="matched">確認済み</option>
-                        @elseif ($batch->type === 'inbound')
+                        <option value="all">すべて</option>
+                        @if (!$batch->completed_at)<option value="review" @selected($batch->type !== 'inbound')>要確認</option>@endif
+                        @if ($batch->type === 'inbound')
                             <option value="received">入荷済み</option>
                         @else
                             <option value="registered">出庫候補</option>
@@ -111,7 +108,7 @@
                     </select>
                 </label>
                 @if ($batch->type !== 'inbound')
-                    <button class="primary" type="button" id="bulk-register" hidden disabled>{{ $batch->type === 'stocktake' ? 'まとめて照合' : 'まとめて登録' }}</button>
+                    <button class="primary" type="button" id="bulk-register" hidden disabled>まとめて登録</button>
                 @endif
             </div>
             @if ($batch->type !== 'inbound')<p id="bulk-status" role="status"></p>@endif
@@ -120,17 +117,27 @@
             <ul class="results" id="results" role="list"></ul>
             <button type="button" id="more" hidden>さらに表示</button>
         </section>
-        @if ($batch->type === 'stocktake')
+        @else
             <section class="panel" id="differences">
-                <h2>台帳との差異</h2>
+                <h2>棚卸し結果</h2>
+                @if (!$batch->completed_at)
+                    <p class="muted">読み取った番号は自動で台帳と照合します。番号が違う場合は書き直して「保存」を押してください。</p>
+                @endif
                 <p class="muted" id="decision-note">{{ $batch->completed_at ? '保留分はここで台帳を修正できます。' : '追加・除外は棚卸し完了時に反映します。判断を保留する場合はそのままお進みください。' }}</p>
+                <p class="error" id="result-error" role="alert" hidden></p>
                 <p id="decision-error" class="error" role="alert" hidden></p>
-                <h3>まだ見つかっていない <span data-count="missing">{{ $state['missing'] }}</span>台</h3>
-                <p class="muted">{{ $batch->completed_at ? '棚卸し時に確認できなかった台帳の在庫です。' : '見つけたら撮影してください。探しても見つからない場合は「見つからない」を選びます。' }}</p>
-                <ul id="missing-items" class="results"></ul>
+                <div id="review-items" @if (!$state['review']) hidden @endif>
+                    <h3>読取失敗・重複 <span data-count="review">{{ $state['review'] }}</span>件</h3>
+                    <ul id="results" class="results"></ul>
+                </div>
                 <h3>台帳にない現物 <span data-count="extra">{{ $state['extra'] }}</span>台</h3>
                 <p class="muted">{{ $batch->completed_at ? '棚卸し時に台帳になかった現物です。' : '写真と番号を確認し、在庫に加える場合は「台帳に追加」を選びます。' }}</p>
                 <ul id="extra-items" class="results"></ul>
+                <h3>まだ見つかっていない <span data-count="missing">{{ $state['missing'] }}</span>台</h3>
+                <p class="muted">{{ $batch->completed_at ? '棚卸し時に確認できなかった台帳の在庫です。' : '見つけたら撮影してください。探しても見つからない場合は「見つからない」を選びます。' }}</p>
+                <ul id="missing-items" class="results"></ul>
+                <h3>確認済み <span data-count="matched">{{ $state['matched'] }}</span>台</h3>
+                <ul id="matched-items" class="results"></ul>
             </section>
         @endif
         @if (!$batch->completed_at && $batch->type === 'inbound')
@@ -168,7 +175,7 @@
                     @if ($batch->type === 'inbound')
                         <button class="primary" type="button" data-action="receive" hidden>この1台を入荷</button>
                     @else
-                        <button class="primary" type="submit">{{ $batch->type === 'stocktake' ? '照合する' : '登録' }}</button>
+                        <button class="primary" type="submit">{{ $batch->type === 'stocktake' ? '保存' : '登録' }}</button>
                     @endif
                 </div>
                 <p class="error row-error" role="alert" hidden></p>

@@ -95,6 +95,7 @@ class InventoryBatch extends Model
 
     public function registerPhoto(InventoryPhoto $photo, string $serial): void
     {
+        $previous = $photo->serial;
         if ($this->type === 'stocktake' && $photo->serial !== $serial) {
             $photo->add_on_completion = false;
             $this->targets()->wherePivot('remove_on_completion', true)
@@ -102,13 +103,40 @@ class InventoryBatch extends Model
                 ->get()->each(fn ($unit) => $unit->pivot->update(['remove_on_completion' => false]));
         }
         $photo->register($serial);
+        $photo->save();
+        if ($previous !== $serial) {
+            $this->recheckDuplicate($previous);
+        }
+    }
+
+    public function applyStocktakeReading(InventoryPhoto $photo): void
+    {
+        if ($error = $this->serialError($photo->candidate, $photo->id)) {
+            $photo->reason = $error;
+            $photo->save();
+            return;
+        }
+        $this->registerPhoto($photo, $photo->candidate);
+    }
+
+    public function recheckDuplicate(?string $serial): void
+    {
+        if ($this->type !== 'stocktake' || $serial === null) {
+            return;
+        }
+        $duplicate = $this->photos()->where('status', 'review')->where('candidate', $serial)
+            ->orderBy('id')->get()->first(fn ($photo) => $photo->candidate === $serial);
+        if ($duplicate) {
+            $this->applyStocktakeReading($duplicate);
+        }
     }
 
     public function serialError(string $serial, ?int $photoId = null): ?string
     {
         $key = hash('sha256', $serial);
         if ($this->photos()->where('serial_key', $key)->whereKeyNot($photoId)->exists()) {
-            return 'この'.$this->label().'で同じ番号が登録されています。';
+            return $this->type === 'stocktake' ? '同じ番号の写真があります。番号を修正するか、重複した写真を削除してください。'
+                : 'この'.$this->label().'で同じ番号が登録されています。';
         }
         if ($this->type === 'stocktake') {
             return null;

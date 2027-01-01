@@ -244,11 +244,15 @@ class InventoryTest extends TestCase
         ])->assertCreated();
 
         $photo = $batch->photos()->sole();
-        $this->assertSame('review', $photo->status);
+        $this->assertSame('registered', $photo->status);
+        $this->assertSame('000137-A7', $photo->serial);
         $this->assertSame('000137-A7', $photo->candidate);
         $this->assertSame('Tesseract.js', $photo->model);
+        $this->getJson(route('inventory.state', $batch))->assertJson(['extra' => 1, 'review' => 0, 'can_complete' => true]);
+        $this->getJson(route('inventory.summary', $batch))->assertJsonPath('latest.match', 'extra');
+        $photo->update(['status' => 'review', 'serial' => null, 'serial_key' => null, 'candidate' => null]);
         $this->post(route('inventory.retry', [$batch, $photo]))->assertNoContent();
-        $this->assertSame('000137-A7', $photo->fresh()->candidate);
+        $this->assertSame('000137-A7', $photo->fresh()->serial);
         Process::assertRanTimes(fn ($process) => $process->command === [config('inventory.node'), base_path('bridge/tesseract.js')]
             && json_decode($process->input, true)['imagePath'] === Storage::disk('local')->path($photo->path), 2);
         Http::assertNothingSent();

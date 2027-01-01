@@ -59,11 +59,16 @@ class RecognizeInventoryPhoto implements ShouldQueue
                 'reason' => $result['status'] === 'unreadable' ? '番号を読み取れませんでした。' : InventoryPhoto::REVIEW_PROMPT,
             ]);
 
+            if ($batch->type === 'stocktake' && $valid && $result['status'] !== 'unreadable') {
+                $batch->applyStocktakeReading($photo);
+                return;
+            }
             if ($valid && $result['status'] === 'clear') {
                 if ($error = $batch->serialError($serial, $photo->id)) {
                     $photo->reason = $error;
                 } elseif ($batch->type === 'inbound' || config('inventory.auto_register')) {
                     $batch->registerPhoto($photo, $serial);
+                    return;
                 } else {
                     $photo->reason = null;
                 }

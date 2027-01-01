@@ -259,7 +259,6 @@ class InventoryController extends Controller
                 throw ValidationException::withMessages(['serial' => $error]);
             }
             $batch->registerPhoto($photo, $serial);
-            $photo->save();
         });
 
         return response()->noContent();
@@ -295,6 +294,7 @@ class InventoryController extends Controller
             abort_if($photo->receivedUnit()->exists(), 409, '入荷済みの写真は削除できません。');
             abort_if($photo->status === 'pending', 409, '認識処理が終わるまでお待ちください。');
             $photo->delete();
+            $batch->recheckDuplicate($photo->serial);
             $ledger->finishIfReceived($request->user(), $batch);
 
             return $photo->path;
@@ -319,6 +319,9 @@ class InventoryController extends Controller
                 'received' => (bool) $latest->received_unit_exists,
                 'serial' => $latest->serial ?? $latest->candidate,
                 'status' => $latest->status,
+                'match' => $batch->type === 'stocktake' && $latest->status === 'registered'
+                    ? ($batch->targets()->where('inventory_units.serial_key', $latest->serial_key)->exists() ? 'matched' : 'extra')
+                    : null,
                 'reason' => $latest->reason,
             ] : null,
         ];
@@ -376,7 +379,7 @@ class InventoryController extends Controller
             'matched' => $matched,
             'missing' => $targets ? $targets->count() - $matched : 0,
             'extra' => $targets ? $summary['registered'] - $matched : 0,
-            'auto_register' => (bool) config('inventory.auto_register'),
+            'auto_register' => $batch->type === 'stocktake' || (bool) config('inventory.auto_register'),
             'photos' => $photos->where('status', 'review')->concat($photos->where('status', 'registered')->values())->map(
                 fn (InventoryPhoto $photo) => [
                     'id' => $photo->id,
