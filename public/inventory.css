@@ -151,6 +151,8 @@ h2 {
 .product-row { border-top: 1px solid var(--line); padding-block: .85rem; }
 .product-row summary { cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: .75rem; overflow-wrap: anywhere; }
 .product-row summary span:last-child { color: var(--orange); }
+.product-row .actions { align-items: center; }
+.product-row .delete-dialog p + p { margin-top: .65rem; }
 .ledger-product { display: block; font-weight: 400; }
 .new-batch-form .error { grid-column: 1 / -1; }
 .new-batch-form button, .new-batch-form input, .new-batch-form select { min-height: 3.2rem; }

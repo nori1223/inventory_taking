@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Jobs\RecognizeInventoryPhoto;
 use App\Services\SerialRecognition;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -114,6 +115,61 @@ class StockLedgerTest extends TestCase
                 ->assertUnprocessable()->assertJsonValidationErrors('product_id');
             $this->postJson(route('inventory.create'), ['type' => $type, 'product_id' => $other->id])
                 ->assertUnprocessable()->assertJsonValidationErrors('product_id');
+        }
+    }
+
+    public function test_product_deletion_is_company_scoped_and_works_without_records(): void
+    {
+        $other = Company::create(['name' => '他社', 'code' => 'other'])->products()->create(['name' => '他社製品']);
+        $this->delete(route('inventory.products.destroy', $other))->assertNotFound();
+        $this->assertDatabaseHas('products', ['id' => $other->id]);
+
+        $url = route('inventory.products.destroy', $this->productId);
+        $this->get(route('inventory.products'))->assertSee('削除する')->assertSee('「製品A」を削除しますか？');
+        $this->delete($url)->assertRedirect()->assertSessionHas('success');
+        $this->assertDatabaseMissing('products', ['id' => $this->productId]);
+    }
+
+    public function test_product_deletion_removes_all_related_records_and_photos_only_for_that_product(): void
+    {
+        $disk = Storage::fake('local');
+        $inbound = $this->start('inbound');
+        $this->scan($inbound, 'A-1');
+        $this->scan($inbound, 'A-2');
+        $this->finish($inbound);
+        $outbound = $this->start('outbound');
+        $this->scan($outbound, 'A-1');
+        $this->finish($outbound);
+        $stocktake = $this->start('stocktake');
+        $this->scan($stocktake, 'A-2');
+        $this->assertDatabaseHas('stocktake_targets', ['inventory_batch_id' => $stocktake->id]);
+
+        $other = $this->company->products()->create(['name' => '製品B']);
+        $otherBatch = $this->start('inbound', $other->id);
+        $otherPhoto = $this->scan($otherBatch, 'A-2');
+        $this->finish($otherBatch);
+        foreach (InventoryPhoto::all() as $photo) {
+            $path = "inventory/{$photo->inventory_batch_id}/{$photo->id}.png";
+            $photo->update(['path' => $path]);
+            $disk->put($path, 'photo');
+        }
+        $paths = $disk->allFiles('inventory');
+        $otherPath = $otherPhoto->refresh()->path;
+
+        $this->get(route('inventory.products'))->assertSee('「製品A」を削除しますか？')
+            ->assertSee('作業中を含む')->assertSee('在庫台帳、写真')->assertSee('削除後は元に戻せません。');
+        $this->delete(route('inventory.products.destroy', $this->productId))->assertRedirect()->assertSessionHas('success');
+
+        $this->assertDatabaseMissing('products', ['id' => $this->productId]);
+        $this->assertDatabaseMissing('inventory_batches', ['product_id' => $this->productId]);
+        $this->assertDatabaseMissing('inventory_units', ['product_id' => $this->productId]);
+        $this->assertDatabaseCount('stocktake_targets', 0);
+        $this->assertDatabaseCount('inventory_photos', 1);
+        $this->assertDatabaseHas('inventory_units', ['product_id' => $other->id]);
+        $disk->assertExists($otherPath);
+        $disk->assertMissing(array_diff($paths, [$otherPath]));
+        foreach (['products', 'index', 'inbound', 'outbound', 'ledger'] as $page) {
+            $this->get(route('inventory.'.$page))->assertOk()->assertDontSee('製品A');
         }
     }
 

@@ -32,6 +32,22 @@
                     </form>
                     <div class="actions">
                         <a class="button" href="{{ route('inventory.ledger', ['product_id' => $product->id]) }}">在庫台帳を見る</a>
+                        <button type="button" class="danger" aria-haspopup="dialog"
+                                onclick="this.nextElementSibling.showModal()">削除する</button>
+                        <dialog class="panel delete-dialog" aria-labelledby="delete-product-{{ $product->id }}"
+                                aria-describedby="delete-description-{{ $product->id }}">
+                            <h2 id="delete-product-{{ $product->id }}">「{{ $product->label() }}」を削除しますか？</h2>
+                            <div id="delete-description-{{ $product->id }}">
+                                <p>この製品の入荷・出庫・棚卸しの作業記録（作業中を含む）、在庫台帳、写真をすべて削除します。</p>
+                                <p class="error">在庫 {{ $product->stock_count }}台の記録も削除されます。削除後は元に戻せません。</p>
+                            </div>
+                            <form method="post" action="{{ route('inventory.products.destroy', $product) }}" class="actions">
+                                @csrf
+                                @method('DELETE')
+                                <button type="submit" formmethod="dialog" autofocus>キャンセル</button>
+                                <button type="submit" class="danger">まとめて削除する</button>
+                            </form>
+                        </dialog>
                     </div>
                 </details>
             @empty

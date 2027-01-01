@@ -19,6 +19,7 @@ Route::middleware(['auth', 'auth.session', 'can:access-inventory', 'cache.header
     Route::get('/products', [ProductController::class, 'index'])->name('inventory.products');
     Route::post('/products', [ProductController::class, 'store'])->name('inventory.products.store');
     Route::patch('/products/{product}', [ProductController::class, 'update'])->whereNumber('product')->name('inventory.products.update');
+    Route::delete('/products/{product}', [ProductController::class, 'destroy'])->whereNumber('product')->name('inventory.products.destroy');
 });
 
 Route::controller(LedgerController::class)

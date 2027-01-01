@@ -16,6 +16,9 @@ class StockLedger
     {
         return DB::transaction(function () use ($user, $input) {
             $company = Company::lockForUpdate()->findOrFail($user->company_id);
+            if (! $company->products()->whereKey($input['product_id'])->exists()) {
+                throw ValidationException::withMessages(['product_id' => '自社の製品を選択してください。']);
+            }
             $this->checkAvailability($company, $input['type'], $input['product_id']);
             $batch = $company->inventoryBatches()->create($input);
 
